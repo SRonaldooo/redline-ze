@@ -3,7 +3,11 @@ name: Build Redline ZE
 on:
   push:
     branches: [ main, master ]
+    tags: [ 'v*' ]
   pull_request:
+
+permissions:
+  contents: write
 
 jobs:
   compile:
@@ -12,27 +16,43 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Download Official SourceMod 1.12 Compiler
+      - name: Download Pinned SourceMod 1.12 Compiler (with fallback)
+        env:
+          SM_PINNED_TARBALL: "sourcemod-1.12.0-git7264-linux.tar.gz"
         run: |
-          mkdir -p sm_compiler build/addons/sourcemod/plugins
-          LATEST=$(curl -fsSL https://sm.alliedmods.net/smdrop/1.12/sourcemod-latest-linux)
-          curl -fsSL "https://sm.alliedmods.net/smdrop/1.12/${LATEST}" | tar -xz -C sm_compiler
+          mkdir -p sm_compiler
+          if curl -fsSL "https://sm.alliedmods.net/smdrop/1.12/${SM_PINNED_TARBALL}" -o sm.tar.gz; then
+            echo "Using pinned SourceMod compiler: ${SM_PINNED_TARBALL}"
+          else
+            echo "Pinned SourceMod snapshot unavailable; falling back to latest 1.12 snapshot."
+            LATEST=$(curl -fsSL https://sm.alliedmods.net/smdrop/1.12/sourcemod-latest-linux)
+            curl -fsSL "https://sm.alliedmods.net/smdrop/1.12/${LATEST}" -o sm.tar.gz
+          fi
+          tar -xzf sm.tar.gz -C sm_compiler
+          chmod +x sm_compiler/addons/sourcemod/scripting/spcomp64
 
-      - name: Compile Redline ZE Modules
+      - name: Compile all plugins (warnings are errors)
         run: |
-          SPCOMP="./sm_compiler/addons/sourcemod/scripting/spcomp64"
-          SM_INC="./sm_compiler/addons/sourcemod/scripting/include"
-          REPO_INC="./addons/sourcemod/scripting/include"
-          chmod +x "$SPCOMP"
+          SPCOMP_PATH="${GITHUB_WORKSPACE}/sm_compiler/addons/sourcemod/scripting/spcomp64" \
+          SM_INCLUDE_PATH="${GITHUB_WORKSPACE}/sm_compiler/addons/sourcemod/scripting/include" \
+          ./build.sh
 
-          for sp in addons/sourcemod/scripting/rlze_*.sp; do
-            name=$(basename "$sp" .sp)
-            echo "Compiling ${name}.sp..."
-            "$SPCOMP" "$sp" -i"$SM_INC" -i"$REPO_INC" -o"build/addons/sourcemod/plugins/${name}.smx" -E
-          done
+      - name: Package plugin binaries
+        run: |
+          mkdir -p package/addons/sourcemod/plugins
+          cp addons/sourcemod/plugins/*.smx package/addons/sourcemod/plugins/
+          (cd package && zip -r ../redline-ze-plugins.zip addons)
 
-      - name: Upload Compiled Plugin Package
+      - name: Upload compiled plugin package
         uses: actions/upload-artifact@v4
         with:
           name: redline-ze-plugins
-          path: build/addons/
+          path: redline-ze-plugins.zip
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: redline-ze-plugins.zip
+          generate_release_notes: true

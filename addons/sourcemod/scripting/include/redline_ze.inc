@@ -3,7 +3,7 @@
 #endif
 #define _redline_ze_included
 
-#define RLZE_VERSION        "1.0.0"
+#define RLZE_VERSION        "1.1.0"
 #define RLZE_AUTHOR         "QuickStick"
 #define RLZE_CHAT_TAG       "\x07FF3B3B[Redline]\x07EBEBEB"
 
@@ -33,6 +33,11 @@
 /**
  * Returns true if the client is currently an active RED Zombie.
  */
+/**
+ * Returns true if Redline ZE is enabled on the current map.
+ */
+native bool RLZE_IsEnabled();
+
 native bool RLZE_IsPlayerZombie(int client);
 
 /**
@@ -79,6 +84,7 @@ public SharedPlugin __pl_redline_ze =
 #if !defined REQUIRE_PLUGIN
 public void __pl_redline_ze_SetNTVOptional()
 {
+    MarkNativeAsOptional("RLZE_IsEnabled");
     MarkNativeAsOptional("RLZE_IsPlayerZombie");
     MarkNativeAsOptional("RLZE_IsAlphaZombie");
     MarkNativeAsOptional("RLZE_IsRoundActive");

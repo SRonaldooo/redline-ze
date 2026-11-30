@@ -17,7 +17,7 @@ Redline ZE is split into four focused plugins sharing a clean native/forward API
 | Plugin | Role & Key Mechanics |
 |---|---|
 | **`rlze_core.smx`** | **Infection & Round Engine:** Forces Survivors onto BLU during setup, selects ~15% Alpha Zombies (with anti-back-to-back repeat protection), handles instant in-place melee infection, locks non-decaying Zombie Max HP (`15k–20k` Alpha / `9k` Regular), tracks Zombie life caps, and manages the HUD round clock. |
-| **`rlze_mapbridge.smx`** | **Map Bridge, Stage Timers & Glows:** Unlocks `+use` (`E`) buttons, registers `roundtime_new` map commands, parses `point_servercommand` console `say` callouts into up to **3 simultaneous live HUD countdowns**, and highlights visible buttons (**Green** $\rightarrow$ **Orange-Red** once triggered) and shootable breakables (**Yellow** + live HP hints) while ignoring invisible script walls. |
+| **`rlze_mapbridge.smx`** | **Map Bridge, Stage Timers & Glows:** Unlocks `+use` (`E`) buttons, registers `roundtime_new` map commands, parses `point_servercommand` console `say` callouts into up to **3 simultaneous live HUD countdowns**, and highlights visible buttons (**Green** → **Orange-Red** once triggered) and shootable breakables (**Yellow** + live HP hints) while ignoring invisible script walls. |
 | **`rlze_combat.smx`** | **Knockback, Physics & Ammo:** Replaces TF2's erratic skybox-launching damage physics with directional horizontal knockback, applies **50% KB resistance** to Zombie Heavy and damped pushback on Sentries, adds Medic Syringe slow-stun with a **3.5s stun immunity grace period**, enforces the **Atomizer-only** Scout double-jump rule, scales down rocket/sticky jump impulses, locks fixed weapon spread, and refills Survivor reserve ammo. |
 | **`rlze_classes.smx`** | **Special Class Kits & Tactical Leader:** Forces pre-spawn Engineer **Mini-Sentries** with passive live-HUD metal regeneration, grants Spies **Sapper Freeze Tripmines** and **Spy-cicle** 3-second backstab freezes, gives Zombies an HP readout on undisguised Survivors, and powers the **`!vl` Tactical Leader** vote & 3D voice-command beacon rings. |
 
@@ -30,18 +30,17 @@ Redline ZE is split into four focused plugins sharing a clean native/forward API
 * **MetaMod:Source 1.12+** (loaded via `metamod_x64.vdf` only)
 * **SourceMod 1.12+** (uses stock `sdktools`, `sdkhooks`, `tf2`, `tf2_stocks`, and `regex`—no third-party extensions required)
 
-### Option A: Prebuilt CI Binaries (Fastest)
-1. Open the [**Actions**](https://github.com/SRonaldooo/redline-ze/actions) tab and select the latest green workflow run.
-2. Download the **`redline-ze-plugins`** artifact zip.
-3. Extract the `addons/` folder directly into your server's `tf/` directory.
-4. Restart the server or change maps (`map ze_...`)—config files will auto-generate inside `tf/cfg/sourcemod/`.
+### Option A: Prebuilt Release Binaries (Fastest)
+1. Download **`redline-ze-plugins.zip`** from the [**Latest Release**](https://github.com/SRonaldooo/redline-ze/releases/latest).
+2. Extract the `addons/` folder directly into your server's `tf/` directory.
+3. Restart the server or change maps (`map ze_...`)—config files will auto-generate inside `tf/cfg/sourcemod/`.
 
 ### Option B: Compile From Source
 ```bash
 git clone https://github.com/SRonaldooo/redline-ze.git
 cd redline-ze
 chmod +x build.sh
-SPCOMP_PATH=/path/to/sourcemod/scripting/spcomp64 ./build.sh
+SPCOMP_PATH=/path/to/sourcemod/scripting/spcomp64 SM_INCLUDE_PATH=/path/to/sourcemod/scripting/include ./build.sh
 ```
 
 ---
@@ -69,6 +68,7 @@ Each module auto-generates its own config file on first load:
 | ConVar | Default | Description |
 |---|---|---|
 | `sm_rlze_enabled` | `1` | Enable Redline: Zombie Escape core |
+| `sm_rlze_ze_maps_only` | `1` | Only activate Redline ZE on maps whose name starts with `ze_` (also recognises Workshop map paths) |
 | `sm_rlze_setup_time` | `9` | Seconds before Alpha Zombies are infected |
 | `sm_rlze_infect_ratio` | `0.15` | Ratio of Survivors chosen as Alpha Zombies (~15%) |
 | `sm_rlze_alpha_hp` | `15000` | Base HP for Alpha Zombies (scales up to `20000` with player count) |
@@ -80,6 +80,7 @@ Each module auto-generates its own config file on first load:
 ### `redline_ze_mapbridge.cfg`
 | ConVar | Default | Description |
 |---|---|---|
+| `sm_rlze_allow_point_servercmd` | `1` | Allow `sv_allow_point_servercommand "always"` on active ZE maps; set to `0` to leave the server setting untouched. When enabled, Redline restores `"official"` on non-ZE maps. **Security note:** only enable map server commands when you trust the maps installed on your server. |
 | `sm_rlze_entity_glows` | `1` | Highlight visible buttons Green and shootable breakables Yellow |
 | `sm_rlze_announce_buttons` | `1` | Announce in chat when a Survivor triggers a named map switch |
 | `sm_rlze_hud_timers` | `1` | Parse map `say` countdowns into live on-screen HUD timers |
@@ -114,6 +115,7 @@ Each module auto-generates its own config file on first load:
 Third-party sub-plugins (shops, boss HP bars, perks) can `#include <redline_ze>` to integrate directly:
 
 ```sourcepawn
+native bool RLZE_IsEnabled();
 native bool RLZE_IsPlayerZombie(int client);
 native bool RLZE_IsAlphaZombie(int client);
 native bool RLZE_IsRoundActive();

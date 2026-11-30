@@ -27,6 +27,7 @@ enum struct HudCountdown
 ConVar g_cvGlowEntities;
 ConVar g_cvAnnounceButtons;
 ConVar g_cvHudTimers;
+ConVar g_cvAllowPointServerCmd;
 
 Regex  g_hTimeRegex;
 Handle g_hHudTimerSync;
@@ -34,11 +35,22 @@ Handle g_hHudTimerSync;
 HudCountdown g_Timers[MAX_HUD_TIMERS];
 float        g_flLastButtonAnnounce[MAX_EDICT_LIMIT];
 
+bool IsRedlineEnabled()
+{
+    return LibraryExists("redline_ze") && RLZE_IsEnabled();
+}
+
+bool IsRedlineActiveRound()
+{
+    return IsRedlineEnabled() && RLZE_IsRoundActive();
+}
+
 public void OnPluginStart()
 {
     g_cvGlowEntities    = CreateConVar("sm_rlze_entity_glows", "1", "Highlight visible buttons Green and shootable breakables Yellow.", _, true, 0.0, true, 1.0);
     g_cvAnnounceButtons = CreateConVar("sm_rlze_announce_buttons", "1", "Announce in chat when a Survivor triggers a named map button.", _, true, 0.0, true, 1.0);
     g_cvHudTimers       = CreateConVar("sm_rlze_hud_timers", "1", "Parse map 'say' countdowns into live HUD timers.", _, true, 0.0, true, 1.0);
+    g_cvAllowPointServerCmd = CreateConVar("sm_rlze_allow_point_servercmd", "1", "Set sv_allow_point_servercommand to 'always' on active ZE maps, restoring 'official' otherwise.", _, true, 0.0, true, 1.0);
 
     AutoExecConfig(true, "redline_ze_mapbridge");
 
@@ -56,28 +68,53 @@ public void OnPluginStart()
     CreateTimer(0.2, Timer_SetupMapEntities, _, TIMER_FLAG_NO_MAPCHANGE);
 }
 
-public void OnConfigsExecuted()
+void ApplyMapConvarPolicy()
 {
     ConVar cvUse = FindConVar("tf_allow_player_use");
-    if (cvUse != null)
-    {
-        cvUse.SetInt(1);
-    }
-
     ConVar cvServerCmd = FindConVar("sv_allow_point_servercommand");
-    if (cvServerCmd != null)
+
+    if (IsRedlineEnabled())
     {
-        cvServerCmd.SetString("always");
+        if (cvUse != null)
+        {
+            cvUse.SetInt(1);
+        }
+
+        if (g_cvAllowPointServerCmd.BoolValue && cvServerCmd != null)
+        {
+            cvServerCmd.SetString("always");
+        }
     }
+    else if (g_cvAllowPointServerCmd.BoolValue && cvServerCmd != null)
+    {
+        cvServerCmd.SetString("official");
+    }
+}
+
+public void OnConfigsExecuted()
+{
+    ApplyMapConvarPolicy();
 }
 
 public void OnMapStart()
 {
     ClearAllHudTimers();
+    CreateTimer(0.1, Timer_ApplyMapConvarPolicy, _, TIMER_FLAG_NO_MAPCHANGE);
+}
+
+public Action Timer_ApplyMapConvarPolicy(Handle timer)
+{
+    ApplyMapConvarPolicy();
+    return Plugin_Stop;
 }
 
 public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
 {
+    if (!IsRedlineEnabled())
+    {
+        return;
+    }
+
     ClearAllHudTimers();
     CreateTimer(0.35, Timer_SetupMapEntities, _, TIMER_FLAG_NO_MAPCHANGE);
 }
@@ -89,6 +126,11 @@ public void Event_RoundEnd(Event event, const char[] name, bool dontBroadcast)
 
 public Action ServerCmd_RoundTimeNew(int args)
 {
+    if (!IsRedlineEnabled())
+    {
+        return Plugin_Handled;
+    }
+
     if (args < 1)
     {
         return Plugin_Handled;
@@ -107,6 +149,11 @@ public Action ServerCmd_RoundTimeNew(int args)
 
 public Action Command_InterceptSay(int client, const char[] command, int argc)
 {
+    if (!IsRedlineEnabled())
+    {
+        return Plugin_Continue;
+    }
+
     if (client != 0 || argc < 1)
     {
         return Plugin_Continue;
@@ -222,6 +269,11 @@ void AddOrUpdateHudTimer(const char[] label, int seconds)
 
 public Action Timer_TickHudCountdowns(Handle timer)
 {
+    if (!IsRedlineActiveRound())
+    {
+        return Plugin_Continue;
+    }
+
     char hudBuf[BUF_TEXT];
     bool anyActive = false;
 
@@ -274,6 +326,11 @@ void ClearAllHudTimers()
 
 public Action Timer_SetupMapEntities(Handle timer)
 {
+    if (!IsRedlineEnabled())
+    {
+        return Plugin_Stop;
+    }
+
     for (int i = 0; i < MAX_EDICT_LIMIT; i++)
     {
         g_flLastButtonAnnounce[i] = 0.0;

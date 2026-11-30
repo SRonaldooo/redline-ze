@@ -33,6 +33,11 @@ int   g_iSpawnPrimaryAmmo[MAXPLAYERS + 1];
 int   g_iSpawnSecondaryAmmo[MAXPLAYERS + 1];
 bool  g_bAtomizerDashAdjusted[MAXPLAYERS + 1];
 
+bool IsRedlineEnabled()
+{
+    return LibraryExists("redline_ze") && RLZE_IsEnabled();
+}
+
 public void OnPluginStart()
 {
     g_cvKbScale           = CreateConVar("sm_rlze_kb_scale", "3.6", "Base Zombie knockback multiplier per damage point.", _, true, 0.1, true, 20.0);
@@ -62,6 +67,11 @@ public void OnPluginStart()
 
 public void OnConfigsExecuted()
 {
+    if (!IsRedlineEnabled())
+    {
+        return;
+    }
+
     ConVar cvFixedSpread = FindConVar("tf_use_fixed_weaponspreads");
     if (cvFixedSpread != null)
     {
@@ -82,6 +92,11 @@ public void OnClientPutInServer(int client)
 
 public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast)
 {
+    if (!IsRedlineEnabled() || !RLZE_IsRoundActive())
+    {
+        return;
+    }
+
     int userid = event.GetInt("userid");
     RequestFrame(Frame_SnapshotSpawnAmmo, userid);
 }
@@ -106,7 +121,7 @@ public void Frame_SnapshotSpawnAmmo(int userid)
 
 public Action Timer_RefillHumanAmmo(Handle timer)
 {
-    if (!g_cvInfiniteAmmo.BoolValue || !LibraryExists("redline_ze") || !RLZE_IsRoundActive())
+    if (!g_cvInfiniteAmmo.BoolValue || !IsRedlineEnabled() || !RLZE_IsRoundActive())
     {
         return Plugin_Continue;
     }
@@ -142,6 +157,11 @@ public Action Timer_RefillHumanAmmo(Handle timer)
 
 public Action OnPlayerRunCmd(int client, int &buttons)
 {
+    if (!IsRedlineEnabled() || !RLZE_IsRoundActive())
+    {
+        return Plugin_Continue;
+    }
+
     if (!g_cvScoutAtomizerOnly.BoolValue || !IsClientInGame(client) || !IsPlayerAlive(client))
     {
         return Plugin_Continue;
@@ -183,7 +203,7 @@ public Action OnPlayerRunCmd(int client, int &buttons)
 
 public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, float &damage, int &damagetype, int &weapon, float damageForce[VEC3_LEN], float damagePosition[VEC3_LEN], int damagecustom)
 {
-    if (!LibraryExists("redline_ze") || !RLZE_IsRoundActive() || !IsPlayerAlive(victim))
+    if (!IsRedlineEnabled() || !RLZE_IsRoundActive() || !IsPlayerAlive(victim))
     {
         return Plugin_Continue;
     }
@@ -205,7 +225,7 @@ public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, floa
 
 public void OnClientTakeDamagePost(int victim, int attacker, int inflictor, float damage, int damagetype, int weapon, const float damageForce[VEC3_LEN], const float damagePosition[VEC3_LEN], int damagecustom)
 {
-    if (!LibraryExists("redline_ze") || !RLZE_IsRoundActive() || damage <= 0.0 || !IsPlayerAlive(victim))
+    if (!IsRedlineEnabled() || !RLZE_IsRoundActive() || damage <= 0.0 || !IsPlayerAlive(victim))
     {
         return;
     }

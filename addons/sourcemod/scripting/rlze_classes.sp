@@ -42,9 +42,20 @@ Handle g_hHudEsp;
 int    g_iLeaderClient;
 int    g_iVoteTarget[MAXPLAYERS + 1];
 int    g_iMinesLeft[MAXPLAYERS + 1];
+bool   g_bMinesGrantedThisRound[MAXPLAYERS + 1];
 float  g_flNextMineDeploy[MAXPLAYERS + 1];
 
 ArrayList g_hMines;
+
+bool IsRedlineEnabled()
+{
+    return LibraryExists("redline_ze") && RLZE_IsEnabled();
+}
+
+bool IsRedlineRound()
+{
+    return IsRedlineEnabled() && RLZE_IsRoundActive();
+}
 
 public void OnPluginStart()
 {
@@ -94,12 +105,18 @@ public void OnMapStart()
 
     ClearAllMines();
     ResetLeaderState();
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        g_bMinesGrantedThisRound[i] = false;
+        g_iMinesLeft[i] = 0;
+    }
 }
 
 public void OnClientPutInServer(int client)
 {
     g_iVoteTarget[client]     = 0;
     g_iMinesLeft[client]      = 0;
+    g_bMinesGrantedThisRound[client] = false;
     g_flNextMineDeploy[client] = 0.0;
 
     SDKHook(client, SDKHook_OnTakeDamage, OnClientTakeDamage);
@@ -108,6 +125,8 @@ public void OnClientPutInServer(int client)
 public void OnClientDisconnect(int client)
 {
     g_iVoteTarget[client] = 0;
+    g_iMinesLeft[client] = 0;
+    g_bMinesGrantedThisRound[client] = false;
     if (g_iLeaderClient == client)
     {
         g_iLeaderClient = 0;
@@ -119,6 +138,11 @@ public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
 {
     ClearAllMines();
     ResetLeaderState();
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        g_bMinesGrantedThisRound[i] = false;
+        g_iMinesLeft[i] = 0;
+    }
 }
 
 public void Event_RoundEnd(Event event, const char[] name, bool dontBroadcast)
@@ -129,6 +153,7 @@ public void Event_RoundEnd(Event event, const char[] name, bool dontBroadcast)
 
 public void RLZE_OnPlayerInfected(int victim, int attacker, bool alpha)
 {
+    g_iMinesLeft[victim] = 0;
     if (victim == g_iLeaderClient)
     {
         g_iLeaderClient = 0;
@@ -139,31 +164,35 @@ public void RLZE_OnPlayerInfected(int victim, int attacker, bool alpha)
 public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast)
 {
     int client = GetClientOfUserId(event.GetInt("userid"));
-    if (client <= 0 || !IsClientInGame(client) || !IsPlayerAlive(client))
+    if (!IsRedlineRound() || client <= 0 || !IsClientInGame(client) || !IsPlayerAlive(client))
     {
         return;
     }
 
-    if (!LibraryExists("redline_ze") || !RLZE_IsPlayerZombie(client))
+    if (RLZE_IsPlayerZombie(client)
+        || TF2_GetPlayerClass(client) != TFClass_Spy
+        || g_bMinesGrantedThisRound[client])
     {
-        if (TF2_GetPlayerClass(client) == TFClass_Spy)
-        {
-            g_iMinesLeft[client] = g_cvSpyMinesMax.IntValue;
-            if (g_iMinesLeft[client] > 0)
-            {
-                PrintToChat(client, "%s Spy Kit: Hold your \x0766CCFFSapper \x07EBEBEBand press \x07FFD700R / Attack \x07EBEBEBto plant Freeze Mines (%d left).", RLZE_CHAT_TAG, g_iMinesLeft[client]);
-            }
-        }
+        return;
+    }
+
+    g_iMinesLeft[client] = g_cvSpyMinesMax.IntValue;
+    g_bMinesGrantedThisRound[client] = true;
+
+    if (g_iMinesLeft[client] > 0)
+    {
+        PrintToChat(client, "%s Spy Kit: Hold your \x0766CCFFSapper \x07EBEBEBand press \x07FFD700R / Attack \x07EBEBEBto plant Freeze Mines (%d left).", RLZE_CHAT_TAG, g_iMinesLeft[client]);
     }
 }
 
 // ========================================================================
+// 1. Engineer Kit// ========================================================================
 // 1. Engineer Kit: True Pre-Spawn Mini-Sentry & Live HUD Metal Regen
 // ========================================================================
 
 public void OnEntityCreated(int entity, const char[] classname)
 {
-    if (g_cvForceMiniSentry != null && g_cvForceMiniSentry.BoolValue && StrEqual(classname, "obj_sentrygun", false))
+    if (IsRedlineRound() && g_cvForceMiniSentry != null && g_cvForceMiniSentry.BoolValue && StrEqual(classname, "obj_sentrygun", false))
     {
         SDKHook(entity, SDKHook_Spawn, OnSentrySpawnPre);
     }
@@ -171,16 +200,34 @@ public void OnEntityCreated(int entity, const char[] classname)
 
 public Action OnSentrySpawnPre(int entity)
 {
-    if (g_cvForceMiniSentry.BoolValue)
+    if (!IsRedlineRound() || !g_cvForceMiniSentry.BoolValue
+        || !HasEntProp(entity, Prop_Send, "m_hBuilder"))
     {
-        SetEntProp(entity, Prop_Send, "m_bMiniBuilding", 1);
+        return Plugin_Continue;
     }
+
+    int builder = GetEntPropEnt(entity, Prop_Send, "m_hBuilder");
+    if (builder <= 0 || builder > MaxClients || !IsClientInGame(builder)
+        || RLZE_IsPlayerZombie(builder) || TF2_GetClientTeam(builder) != TFTeam_Blue)
+    {
+        return Plugin_Continue;
+    }
+
+    SetEntProp(entity, Prop_Send, "m_bMiniBuilding", 1);
     return Plugin_Continue;
 }
 
 public void Event_PlayerBuiltObject(Event event, const char[] name, bool dontBroadcast)
 {
-    if (!g_cvForceMiniSentry.BoolValue || event.GetInt("object") != view_as<int>(TFObject_Sentry))
+    if (!IsRedlineRound() || !g_cvForceMiniSentry.BoolValue
+        || event.GetInt("object") != view_as<int>(TFObject_Sentry))
+    {
+        return;
+    }
+
+    int builder = GetClientOfUserId(event.GetInt("userid"));
+    if (builder <= 0 || !IsClientInGame(builder) || !IsPlayerAlive(builder)
+        || RLZE_IsPlayerZombie(builder) || TF2_GetClientTeam(builder) != TFTeam_Blue)
     {
         return;
     }
@@ -216,7 +263,7 @@ public void Frame_ClampMiniSentryHealth(int entRef)
 public Action Timer_EngiMetalRegen(Handle timer)
 {
     int regen = g_cvEngiMetalRegen.IntValue;
-    if (regen <= 0 || !LibraryExists("redline_ze") || !RLZE_IsRoundActive())
+    if (regen <= 0 || !IsRedlineRound())
     {
         return Plugin_Continue;
     }
@@ -252,7 +299,7 @@ public Action Timer_EngiMetalRegen(Handle timer)
 
 public Action OnPlayerRunCmd(int client, int &buttons)
 {
-    if (!IsClientInGame(client) || !IsPlayerAlive(client) || TF2_GetPlayerClass(client) != TFClass_Spy)
+    if (!IsRedlineRound() || !IsClientInGame(client) || !IsPlayerAlive(client) || TF2_GetPlayerClass(client) != TFClass_Spy)
     {
         return Plugin_Continue;
     }
@@ -350,7 +397,7 @@ public Action Timer_ArmMine(Handle timer, int propRef)
 
 public Action Timer_ScanFreezeMines(Handle timer)
 {
-    if (g_hMines.Length == 0 || !LibraryExists("redline_ze") || !RLZE_IsRoundActive())
+    if (g_hMines.Length == 0 || !IsRedlineRound())
     {
         return Plugin_Continue;
     }
@@ -448,7 +495,7 @@ void ClearAllMines()
 
 public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, float &damage, int &damagetype, int &weapon, float damageForce[VEC3_LEN], float damagePosition[VEC3_LEN], int damagecustom)
 {
-    if (!LibraryExists("redline_ze") || !RLZE_IsRoundActive())
+    if (!IsRedlineRound())
     {
         return Plugin_Continue;
     }
@@ -476,7 +523,7 @@ public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, floa
 
 public Action Timer_UpdateZombieEsp(Handle timer)
 {
-    if (!g_cvZombieEsp.BoolValue || !LibraryExists("redline_ze") || !RLZE_IsRoundActive())
+    if (!g_cvZombieEsp.BoolValue || !IsRedlineRound())
     {
         return Plugin_Continue;
     }
@@ -526,7 +573,13 @@ public Action Cmd_VoteLeader(int client, int args)
         return Plugin_Handled;
     }
 
-    if (LibraryExists("redline_ze") && RLZE_IsPlayerZombie(client))
+    if (!IsRedlineRound())
+    {
+        PrintToChat(client, "%s Tactical Leader voting is only available during a Redline ZE round.", RLZE_CHAT_TAG);
+        return Plugin_Handled;
+    }
+
+    if (RLZE_IsPlayerZombie(client) || TF2_GetClientTeam(client) != TFTeam_Blue)
     {
         PrintToChat(client, "%s Only Survivors can vote for a Tactical Leader.", RLZE_CHAT_TAG);
         return Plugin_Handled;
@@ -542,7 +595,7 @@ public Action Cmd_VoteLeader(int client, int args)
         {
             continue;
         }
-        if (LibraryExists("redline_ze") && RLZE_IsPlayerZombie(i))
+        if (RLZE_IsPlayerZombie(i) || TF2_GetClientTeam(i) != TFTeam_Blue)
         {
             continue;
         }
@@ -574,10 +627,16 @@ public int MenuHandler_VoteLeader(Menu menu, MenuAction action, int param1, int 
     }
     else if (action == MenuAction_Select)
     {
+        if (!IsRedlineRound() || !IsClientInGame(param1) || RLZE_IsPlayerZombie(param1))
+        {
+            return 0;
+        }
+
         char uidStr[BUF_TINY];
         menu.GetItem(param2, uidStr, sizeof(uidStr));
         int candidate = GetClientOfUserId(StringToInt(uidStr));
-        if (candidate <= 0 || !IsClientInGame(candidate) || !IsPlayerAlive(candidate))
+        if (candidate <= 0 || !IsClientInGame(candidate) || !IsPlayerAlive(candidate)
+            || RLZE_IsPlayerZombie(candidate) || TF2_GetClientTeam(candidate) != TFTeam_Blue)
         {
             return 0;
         }
@@ -588,7 +647,7 @@ public int MenuHandler_VoteLeader(Menu menu, MenuAction action, int param1, int 
         int humanTotal = 0;
         for (int i = 1; i <= MaxClients; i++)
         {
-            if (IsClientInGame(i) && !IsFakeClient(i) && (!LibraryExists("redline_ze") || !RLZE_IsPlayerZombie(i)))
+            if (IsClientInGame(i) && !IsFakeClient(i) && !RLZE_IsPlayerZombie(i) && TF2_GetClientTeam(i) == TFTeam_Blue)
             {
                 humanTotal++;
                 if (g_iVoteTarget[i] == candidate)
@@ -616,6 +675,12 @@ public int MenuHandler_VoteLeader(Menu menu, MenuAction action, int param1, int 
 
 public Action AdminCmd_SetLeader(int client, int args)
 {
+    if (!IsRedlineRound())
+    {
+        ReplyToCommand(client, "[Redline] Tactical Leader assignment is only available during a Redline ZE round.");
+        return Plugin_Handled;
+    }
+
     if (args < 1)
     {
         ReplyToCommand(client, "[Redline] Usage: sm_rlze_leader <#userid|name>");
@@ -627,6 +692,11 @@ public Action AdminCmd_SetLeader(int client, int args)
     int target = FindTarget(client, arg, true, false);
     if (target != -1)
     {
+        if (RLZE_IsPlayerZombie(target) || TF2_GetClientTeam(target) != TFTeam_Blue)
+        {
+            ReplyToCommand(client, "[Redline] The Tactical Leader must be a Survivor.");
+            return Plugin_Handled;
+        }
         PromoteLeader(target);
     }
     return Plugin_Handled;
@@ -634,13 +704,38 @@ public Action AdminCmd_SetLeader(int client, int args)
 
 void PromoteLeader(int client)
 {
+    if (!IsRedlineRound() || client <= 0 || !IsClientInGame(client) || !IsPlayerAlive(client)
+        || RLZE_IsPlayerZombie(client) || TF2_GetClientTeam(client) != TFTeam_Blue)
+    {
+        return;
+    }
+
     g_iLeaderClient = client;
     PrintToChatAll("%s \x07FFD700%N \x07EBEBEBis now the \x0766CCFFTactical Leader\x07EBEBEB! (Voice commands drop tactical rings)", RLZE_CHAT_TAG, client);
 }
 
 public Action Command_VoiceMenu(int client, const char[] command, int argc)
 {
-    if (client <= 0 || client != g_iLeaderClient || !IsClientInGame(client) || !IsPlayerAlive(client) || argc < 2)
+    if (!IsRedlineRound())
+    {
+        return Plugin_Continue;
+    }
+
+    if (client <= 0 || !IsClientInGame(client))
+    {
+        return Plugin_Continue;
+    }
+
+    if (RLZE_IsPlayerZombie(client))
+    {
+        if (g_iLeaderClient == client)
+        {
+            g_iLeaderClient = 0;
+        }
+        return Plugin_Continue;
+    }
+
+    if (client != g_iLeaderClient || !IsPlayerAlive(client) || argc < 2)
     {
         return Plugin_Continue;
     }

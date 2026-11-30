@@ -18,6 +18,7 @@ public Plugin myinfo =
 };
 
 ConVar g_cvEnabled;
+ConVar g_cvZeMapsOnly;
 ConVar g_cvSetupTime;
 ConVar g_cvInfectRatio;
 ConVar g_cvAlphaHP;
@@ -36,6 +37,23 @@ bool g_bFirstInfectionDone;
 int  g_iSetupCountdown;
 int  g_iMapRoundTime;
 int  g_iRoundTimerRef = INVALID_ENT_REFERENCE;
+int  g_iHookedTimerRef = INVALID_ENT_REFERENCE;
+bool g_bIsZeMap;
+
+bool IsModEnabled()
+{
+    return g_cvEnabled != null && g_cvZeMapsOnly != null
+        && g_cvEnabled.BoolValue
+        && (!g_cvZeMapsOnly.BoolValue || g_bIsZeMap);
+}
+
+void UpdateMapEligibility()
+{
+    char mapName[PLATFORM_MAX_PATH];
+    GetCurrentMap(mapName, sizeof(mapName));
+    g_bIsZeMap = StrContains(mapName, "ze_", false) == 0
+        || StrContains(mapName, "/ze_", false) != -1;
+}
 
 bool g_bIsZombie[MAXPLAYERS + 1];
 bool g_bIsAlpha[MAXPLAYERS + 1];
@@ -46,6 +64,7 @@ int  g_iZombieMaxHP[MAXPLAYERS + 1];
 
 public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max)
 {
+    CreateNative("RLZE_IsEnabled", Native_IsEnabled);
     CreateNative("RLZE_IsPlayerZombie", Native_IsPlayerZombie);
     CreateNative("RLZE_IsAlphaZombie", Native_IsAlphaZombie);
     CreateNative("RLZE_IsRoundActive", Native_IsRoundActive);
@@ -62,6 +81,7 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
 public void OnPluginStart()
 {
     g_cvEnabled          = CreateConVar("sm_rlze_enabled", "1", "Enable Redline: Zombie Escape core.", _, true, 0.0, true, 1.0);
+    g_cvZeMapsOnly       = CreateConVar("sm_rlze_ze_maps_only", "1", "Only activate Redline ZE on maps with a ze_ prefix.", _, true, 0.0, true, 1.0);
     g_cvSetupTime        = CreateConVar("sm_rlze_setup_time", "9", "Seconds before Alpha Zombies are infected.", _, true, 3.0, true, 30.0);
     g_cvInfectRatio      = CreateConVar("sm_rlze_infect_ratio", "0.15", "Ratio of Humans chosen as Alpha Zombies (~15%).", _, true, 0.05, true, 0.50);
     g_cvAlphaHP          = CreateConVar("sm_rlze_alpha_hp", "15000", "Base HP for Alpha Zombies.", _, true, 1000.0, true, 50000.0);
@@ -71,6 +91,7 @@ public void OnPluginStart()
     g_cvDefaultRoundTime = CreateConVar("sm_rlze_default_roundtime", "900", "Fallback round time in seconds if map omits roundtime_new.", _, true, 60.0, true, 7200.0);
 
     AutoExecConfig(true, "redline_ze_core");
+    UpdateMapEligibility();
 
     g_hHudSetup = CreateHudSynchronizer();
 
@@ -96,17 +117,19 @@ public void OnPluginStart()
 
 public void OnMapStart()
 {
+    UpdateMapEligibility();
     g_bRoundActive = false;
     g_bFirstInfectionDone = false;
     g_iMapRoundTime = 0;
     g_iRoundTimerRef = INVALID_ENT_REFERENCE;
+    g_iHookedTimerRef = INVALID_ENT_REFERENCE;
 
     PrecacheSound("vo/nemesis.mp3", true);
 }
 
 public void OnConfigsExecuted()
 {
-    if (!g_cvEnabled.BoolValue)
+    if (!IsModEnabled())
     {
         return;
     }
@@ -147,7 +170,7 @@ void ResetClientState(int client)
 
 public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
 {
-    if (!g_cvEnabled.BoolValue || GameRules_GetProp("m_bInWaitingForPlayers") == 1)
+    if (!IsModEnabled() || GameRules_GetProp("m_bInWaitingForPlayers") == 1)
     {
         return;
     }
@@ -199,7 +222,7 @@ public void Event_RoundEnd(Event event, const char[] name, bool dontBroadcast)
 
 public Action Timer_SetupCountdown(Handle timer)
 {
-    if (!g_bRoundActive || g_bFirstInfectionDone || !g_cvEnabled.BoolValue)
+    if (!IsModEnabled() || !g_bRoundActive || g_bFirstInfectionDone)
     {
         return Plugin_Stop;
     }
@@ -301,7 +324,7 @@ void TriggerFirstInfection()
 
 void InfectPlayer(int victim, int attacker = 0, bool alpha = false, int humanSnapshot = 0)
 {
-    if (!IsClientInGame(victim))
+    if (!IsModEnabled() || !IsClientInGame(victim))
     {
         return;
     }
@@ -364,16 +387,21 @@ void InfectPlayer(int victim, int attacker = 0, bool alpha = false, int humanSna
         PrintToChatAll("%s \x07FF4040%N \x07EBEBEBinfected \x0766CCFF%N\x07EBEBEB!", RLZE_CHAT_TAG, attacker, victim);
     }
 
-    Call_StartForward(g_fwdPlayerInfected);
-    Call_PushCell(victim);
-    Call_PushCell(attacker);
-    Call_PushCell(alpha);
-    Call_Finish();
+    FireInfectedForward(victim, attacker, alpha);
 
     if (g_bFirstInfectionDone)
     {
         RequestFrame(Frame_CheckWinConditions);
     }
+}
+
+void FireInfectedForward(int victim, int attacker, bool alpha)
+{
+    Call_StartForward(g_fwdPlayerInfected);
+    Call_PushCell(victim);
+    Call_PushCell(attacker);
+    Call_PushCell(alpha);
+    Call_Finish();
 }
 
 public void Frame_ApplyZombieLoadout(int userid)
@@ -476,7 +504,7 @@ void TeleportToZombieSpawn(int client)
 
 public Action OnClientGetMaxHealth(int client, int &maxHealth)
 {
-    if (g_cvEnabled.BoolValue && g_bIsZombie[client] && g_iZombieMaxHP[client] > 0)
+    if (IsModEnabled() && g_bIsZombie[client] && g_iZombieMaxHP[client] > 0)
     {
         maxHealth = g_iZombieMaxHP[client];
         return Plugin_Changed;
@@ -486,7 +514,7 @@ public Action OnClientGetMaxHealth(int client, int &maxHealth)
 
 public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, float &damage, int &damagetype, int &weapon, float damageForce[VEC3_LEN], float damagePosition[VEC3_LEN], int damagecustom)
 {
-    if (!g_cvEnabled.BoolValue || !g_bRoundActive)
+    if (!IsModEnabled() || !g_bRoundActive)
     {
         return Plugin_Continue;
     }
@@ -517,7 +545,7 @@ public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, floa
 
 public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast)
 {
-    if (!g_cvEnabled.BoolValue || !g_bRoundActive)
+    if (!IsModEnabled() || !g_bRoundActive)
     {
         return;
     }
@@ -544,7 +572,10 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
     if (!g_bIsZombie[client] && TF2_GetClientTeam(client) == TFTeam_Red)
     {
         g_bIsZombie[client] = true;
+        g_bIsAlpha[client] = false;
+        g_iLivesUsed[client] = 0;
         g_iZombieMaxHP[client] = g_cvZombieHP.IntValue;
+        FireInfectedForward(client, 0, false);
     }
 
     if (g_bIsZombie[client])
@@ -559,7 +590,7 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
 
 public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast)
 {
-    if (!g_cvEnabled.BoolValue || !g_bRoundActive || !g_bFirstInfectionDone)
+    if (!IsModEnabled() || !g_bRoundActive || !g_bFirstInfectionDone)
     {
         return;
     }
@@ -583,6 +614,7 @@ public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast
         g_iLivesUsed[victim] = 0;
         g_iZombieMaxHP[victim] = g_cvZombieHP.IntValue;
         ChangeClientTeam(victim, view_as<int>(TFTeam_Red));
+        FireInfectedForward(victim, 0, false);
         PrintToChat(victim, "%s You fell and joined the \x07FF4040Redline Horde\x07EBEBEB!", RLZE_CHAT_TAG);
     }
     else
@@ -611,7 +643,7 @@ public void Frame_MoveEliminatedZombieToSpec(int userid)
 
 public Action Command_JoinTeam(int client, const char[] command, int argc)
 {
-    if (!g_cvEnabled.BoolValue || !g_bRoundActive || client <= 0 || !IsClientInGame(client))
+    if (!IsModEnabled() || !g_bRoundActive || client <= 0 || !IsClientInGame(client))
     {
         return Plugin_Continue;
     }
@@ -644,8 +676,14 @@ public Action Command_JoinTeam(int client, const char[] command, int argc)
         return Plugin_Handled;
     }
 
+    bool wasZombieBefore = g_bIsZombie[client];
     g_bIsZombie[client] = true;
+    g_bIsAlpha[client] = false;
     g_iZombieMaxHP[client] = g_cvZombieHP.IntValue;
+    if (!wasZombieBefore)
+    {
+        FireInfectedForward(client, 0, false);
+    }
     if (current != TFTeam_Red)
     {
         ChangeClientTeam(client, view_as<int>(TFTeam_Red));
@@ -697,12 +735,16 @@ void SpawnOrUpdateRoundTimer(int seconds)
     int timerEnt = EntRefToEntIndex(g_iRoundTimerRef);
     if (timerEnt == INVALID_ENT_REFERENCE || !IsValidEntity(timerEnt))
     {
-        int existing = -1;
-        while ((existing = FindEntityByClassname(existing, "team_round_timer")) != -1)
+        g_iRoundTimerRef = INVALID_ENT_REFERENCE;
+        timerEnt = FindEntityByClassname(-1, "team_round_timer");
+        if (timerEnt != -1)
         {
-            RemoveEntity(existing);
+            g_iRoundTimerRef = EntIndexToEntRef(timerEnt);
         }
+    }
 
+    if (timerEnt == -1)
+    {
         timerEnt = CreateEntityByName("team_round_timer");
         if (timerEnt == -1)
         {
@@ -719,20 +761,21 @@ void SpawnOrUpdateRoundTimer(int seconds)
         DispatchKeyValue(timerEnt, "auto_countdown", "1");
         DispatchSpawn(timerEnt);
         ActivateEntity(timerEnt);
-
-        SetVariantInt(1);
-        AcceptEntityInput(timerEnt, "ShowInHUD");
-        AcceptEntityInput(timerEnt, "Resume");
-
-        HookSingleEntityOutput(timerEnt, "OnFinished", OnRoundTimerFinished, true);
         g_iRoundTimerRef = EntIndexToEntRef(timerEnt);
-        return;
+    }
+
+    if (g_iHookedTimerRef != g_iRoundTimerRef)
+    {
+        HookSingleEntityOutput(timerEnt, "OnFinished", OnRoundTimerFinished, false);
+        g_iHookedTimerRef = g_iRoundTimerRef;
     }
 
     SetVariantInt(seconds);
     AcceptEntityInput(timerEnt, "SetMaxTime");
     SetVariantInt(seconds);
     AcceptEntityInput(timerEnt, "SetTime");
+    SetVariantInt(1);
+    AcceptEntityInput(timerEnt, "ShowInHUD");
     AcceptEntityInput(timerEnt, "Resume");
 }
 
@@ -806,6 +849,12 @@ void SetConVarSafeInt(const char[] name, int value)
 
 public Action AdminCmd_ForceInfect(int client, int args)
 {
+    if (!IsModEnabled())
+    {
+        ReplyToCommand(client, "[Redline] Redline ZE is disabled on this map.");
+        return Plugin_Handled;
+    }
+
     if (args < 1)
     {
         ReplyToCommand(client, "[Redline] Usage: sm_rlze_infect <#userid|name> [alpha 0/1]");
@@ -835,6 +884,11 @@ public Action AdminCmd_ForceInfect(int client, int args)
     return Plugin_Handled;
 }
 
+public int Native_IsEnabled(Handle plugin, int numParams)
+{
+    return IsModEnabled();
+}
+
 public int Native_IsPlayerZombie(Handle plugin, int numParams)
 {
     int client = GetNativeCell(1);
@@ -854,6 +908,11 @@ public int Native_IsRoundActive(Handle plugin, int numParams)
 
 public int Native_SetRoundTime(Handle plugin, int numParams)
 {
+    if (!IsModEnabled())
+    {
+        return 0;
+    }
+
     int secs = GetNativeCell(1);
     if (secs < 30)
     {
@@ -869,6 +928,11 @@ public int Native_SetRoundTime(Handle plugin, int numParams)
 
 public int Native_InfectClient(Handle plugin, int numParams)
 {
+    if (!IsModEnabled())
+    {
+        return 0;
+    }
+
     int victim = GetNativeCell(1);
     int attacker = GetNativeCell(2);
     bool alpha = view_as<bool>(GetNativeCell(3));

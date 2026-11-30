@@ -1,0 +1,15 @@
+# Compiled SourcePawn plugins
+addons/sourcemod/plugins/*.smx
+addons/sourcemod/scripting/compiled/
+
+# CI/compiler output
+build/
+package/
+sm_compiler/
+sm.tar.gz
+redline-ze-plugins.zip
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
+.vscode/
