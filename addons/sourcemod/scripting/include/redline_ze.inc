@@ -27,6 +27,8 @@
 #define AMMO_SLOT_SECONDARY 2
 #define ITEM_FORCE_A_NATURE 45
 #define ITEM_ATOMIZER       450
+#define RGBA_LEN            4
+#define ITEM_SPYCICLE       649
 
 /**
  * Returns true if the client is currently an active RED Zombie.
