@@ -1,0 +1,86 @@
+#if defined _redline_ze_included
+    #endinput
+#endif
+#define _redline_ze_included
+
+#define RLZE_VERSION        "1.0.0"
+#define RLZE_AUTHOR         "QuickStick"
+#define RLZE_CHAT_TAG       "\x07FF3B3B[Redline]\x07EBEBEB"
+
+#define VEC3_LEN            3
+#define AXIS_X              0
+#define AXIS_Y              1
+#define AXIS_Z              2
+
+#define BUF_TINY            16
+#define BUF_SMALL           32
+#define BUF_MED             64
+#define BUF_LARGE           128
+#define BUF_TEXT            256
+
+#define MAX_HUD_TIMERS      3
+#define MAX_EDICT_LIMIT     2048
+#define EF_NODRAW_FLAG      32
+#define COLLISION_NO_PLAYER 2
+
+#define AMMO_SLOT_PRIMARY   1
+#define AMMO_SLOT_SECONDARY 2
+#define ITEM_FORCE_A_NATURE 45
+#define ITEM_ATOMIZER       450
+
+/**
+ * Returns true if the client is currently an active RED Zombie.
+ */
+native bool RLZE_IsPlayerZombie(int client);
+
+/**
+ * Returns true if the client spawned in the initial Alpha Zombie wave.
+ */
+native bool RLZE_IsAlphaZombie(int client);
+
+/**
+ * Returns true if a Redline ZE round is currently active.
+ */
+native bool RLZE_IsRoundActive();
+
+/**
+ * Sets the active round timer in seconds (used by map roundtime_new commands).
+ */
+native void RLZE_SetRoundTime(int seconds);
+
+/**
+ * Infects a client, converting them to RED and stripping ranged weapons.
+ */
+native void RLZE_InfectClient(int client, int attacker = 0, bool alpha = false);
+
+/**
+ * Fired right after the initial Alpha Zombie wave is selected.
+ */
+forward void RLZE_OnFirstInfection();
+
+/**
+ * Fired whenever a player is infected (initial wave or melee hit).
+ */
+forward void RLZE_OnPlayerInfected(int victim, int attacker, bool alpha);
+
+public SharedPlugin __pl_redline_ze =
+{
+    name = "redline_ze",
+    file = "rlze_core.smx",
+#if defined REQUIRE_PLUGIN
+    required = 1,
+#else
+    required = 0,
+#endif
+};
+
+#if !defined REQUIRE_PLUGIN
+public void __pl_redline_ze_SetNTVOptional()
+{
+    MarkNativeAsOptional("RLZE_IsPlayerZombie");
+    MarkNativeAsOptional("RLZE_IsAlphaZombie");
+    MarkNativeAsOptional("RLZE_IsRoundActive");
+    MarkNativeAsOptional("RLZE_SetRoundTime");
+    MarkNativeAsOptional("RLZE_InfectClient");
+}
+#endif
