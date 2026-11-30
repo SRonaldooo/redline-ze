@@ -1,0 +1,880 @@
+#pragma semicolon 1
+#pragma newdecls required
+
+#include <sourcemod>
+#include <sdktools>
+#include <sdkhooks>
+#include <tf2>
+#include <tf2_stocks>
+#include <redline_ze>
+
+public Plugin myinfo =
+{
+    name        = "[Redline ZE] Core Infection & Round Engine",
+    author      = RLZE_AUTHOR,
+    description = "Redline: Zombie Escape core infection loop, Alpha Zombies, life caps, and round clock.",
+    version     = RLZE_VERSION,
+    url         = ""
+};
+
+ConVar g_cvEnabled;
+ConVar g_cvSetupTime;
+ConVar g_cvInfectRatio;
+ConVar g_cvAlphaHP;
+ConVar g_cvZombieHP;
+ConVar g_cvAlphaLives;
+ConVar g_cvZombieLives;
+ConVar g_cvDefaultRoundTime;
+
+GlobalForward g_fwdFirstInfection;
+GlobalForward g_fwdPlayerInfected;
+
+Handle g_hHudSetup;
+
+bool g_bRoundActive;
+bool g_bFirstInfectionDone;
+int  g_iSetupCountdown;
+int  g_iMapRoundTime;
+int  g_iRoundTimerRef = INVALID_ENT_REFERENCE;
+
+bool g_bIsZombie[MAXPLAYERS + 1];
+bool g_bIsAlpha[MAXPLAYERS + 1];
+bool g_bWasAlphaLastRound[MAXPLAYERS + 1];
+bool g_bOutOfLives[MAXPLAYERS + 1];
+int  g_iLivesUsed[MAXPLAYERS + 1];
+int  g_iZombieMaxHP[MAXPLAYERS + 1];
+
+public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max)
+{
+    CreateNative("RLZE_IsPlayerZombie", Native_IsPlayerZombie);
+    CreateNative("RLZE_IsAlphaZombie", Native_IsAlphaZombie);
+    CreateNative("RLZE_IsRoundActive", Native_IsRoundActive);
+    CreateNative("RLZE_SetRoundTime", Native_SetRoundTime);
+    CreateNative("RLZE_InfectClient", Native_InfectClient);
+
+    g_fwdFirstInfection = new GlobalForward("RLZE_OnFirstInfection", ET_Ignore);
+    g_fwdPlayerInfected = new GlobalForward("RLZE_OnPlayerInfected", ET_Ignore, Param_Cell, Param_Cell, Param_Cell);
+
+    RegPluginLibrary("redline_ze");
+    return APLRes_Success;
+}
+
+public void OnPluginStart()
+{
+    g_cvEnabled          = CreateConVar("sm_rlze_enabled", "1", "Enable Redline: Zombie Escape core.", _, true, 0.0, true, 1.0);
+    g_cvSetupTime        = CreateConVar("sm_rlze_setup_time", "9", "Seconds before Alpha Zombies are infected.", _, true, 3.0, true, 30.0);
+    g_cvInfectRatio      = CreateConVar("sm_rlze_infect_ratio", "0.15", "Ratio of Humans chosen as Alpha Zombies (~15%).", _, true, 0.05, true, 0.50);
+    g_cvAlphaHP          = CreateConVar("sm_rlze_alpha_hp", "15000", "Base HP for Alpha Zombies.", _, true, 1000.0, true, 50000.0);
+    g_cvZombieHP         = CreateConVar("sm_rlze_zombie_hp", "9000", "Base HP for Regular Zombies.", _, true, 500.0, true, 50000.0);
+    g_cvAlphaLives       = CreateConVar("sm_rlze_alpha_lives", "4", "Max lives per round for Alpha Zombies (0 = infinite).", _, true, 0.0, true, 20.0);
+    g_cvZombieLives      = CreateConVar("sm_rlze_zombie_lives", "3", "Max lives per round for Regular Zombies (0 = infinite).", _, true, 0.0, true, 20.0);
+    g_cvDefaultRoundTime = CreateConVar("sm_rlze_default_roundtime", "900", "Fallback round time in seconds if map omits roundtime_new.", _, true, 60.0, true, 7200.0);
+
+    AutoExecConfig(true, "redline_ze_core");
+
+    g_hHudSetup = CreateHudSynchronizer();
+
+    HookEvent("teamplay_round_start", Event_RoundStart, EventHookMode_PostNoCopy);
+    HookEvent("teamplay_round_win", Event_RoundEnd, EventHookMode_PostNoCopy);
+    HookEvent("teamplay_round_stalemate", Event_RoundEnd, EventHookMode_PostNoCopy);
+    HookEvent("player_spawn", Event_PlayerSpawn);
+    HookEvent("player_death", Event_PlayerDeath);
+
+    AddCommandListener(Command_JoinTeam, "jointeam");
+    AddCommandListener(Command_JoinTeam, "autoteam");
+
+    RegAdminCmd("sm_rlze_infect", AdminCmd_ForceInfect, ADMFLAG_SLAY, "sm_rlze_infect <#userid|name> [alpha 0/1] - Force infect a player.");
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i))
+        {
+            OnClientPutInServer(i);
+        }
+    }
+}
+
+public void OnMapStart()
+{
+    g_bRoundActive = false;
+    g_bFirstInfectionDone = false;
+    g_iMapRoundTime = 0;
+    g_iRoundTimerRef = INVALID_ENT_REFERENCE;
+
+    PrecacheSound("vo/nemesis.mp3", true);
+}
+
+public void OnConfigsExecuted()
+{
+    if (!g_cvEnabled.BoolValue)
+    {
+        return;
+    }
+
+    SetConVarSafeInt("mp_autoteambalance", 0);
+    SetConVarSafeInt("mp_teams_unbalance_limit", 0);
+    SetConVarSafeInt("tf_weapon_criticals", 0);
+}
+
+public void OnClientPutInServer(int client)
+{
+    ResetClientState(client);
+    g_bWasAlphaLastRound[client] = false;
+
+    SDKHook(client, SDKHook_OnTakeDamage, OnClientTakeDamage);
+    SDKHook(client, SDKHook_GetMaxHealth, OnClientGetMaxHealth);
+}
+
+public void OnClientDisconnect(int client)
+{
+    ResetClientState(client);
+    g_bWasAlphaLastRound[client] = false;
+
+    if (g_bRoundActive && g_bFirstInfectionDone)
+    {
+        RequestFrame(Frame_CheckWinConditions);
+    }
+}
+
+void ResetClientState(int client)
+{
+    g_bIsZombie[client] = false;
+    g_bIsAlpha[client] = false;
+    g_bOutOfLives[client] = false;
+    g_iLivesUsed[client] = 0;
+    g_iZombieMaxHP[client] = 0;
+}
+
+public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
+{
+    if (!g_cvEnabled.BoolValue || GameRules_GetProp("m_bInWaitingForPlayers") == 1)
+    {
+        return;
+    }
+
+    g_bRoundActive = true;
+    g_bFirstInfectionDone = false;
+    g_iSetupCountdown = g_cvSetupTime.IntValue;
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (!IsClientInGame(i))
+        {
+            continue;
+        }
+
+        TFTeam team = TF2_GetClientTeam(i);
+        bool returnFromElim = g_bOutOfLives[i];
+        ResetClientState(i);
+
+        if (team == TFTeam_Red || team == TFTeam_Blue || returnFromElim)
+        {
+            if (TF2_GetClientTeam(i) != TFTeam_Blue)
+            {
+                SwitchTeamAlive(i, TFTeam_Blue);
+            }
+            if (!IsPlayerAlive(i))
+            {
+                TF2_RespawnPlayer(i);
+            }
+            else
+            {
+                TF2_RegeneratePlayer(i);
+            }
+            SetEntProp(i, Prop_Send, "m_CollisionGroup", COLLISION_NO_PLAYER);
+        }
+    }
+
+    int roundSecs = (g_iMapRoundTime > 0) ? g_iMapRoundTime : g_cvDefaultRoundTime.IntValue;
+    SpawnOrUpdateRoundTimer(roundSecs);
+
+    CreateTimer(1.0, Timer_SetupCountdown, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
+}
+
+public void Event_RoundEnd(Event event, const char[] name, bool dontBroadcast)
+{
+    g_bRoundActive = false;
+    g_bFirstInfectionDone = false;
+}
+
+public Action Timer_SetupCountdown(Handle timer)
+{
+    if (!g_bRoundActive || g_bFirstInfectionDone || !g_cvEnabled.BoolValue)
+    {
+        return Plugin_Stop;
+    }
+
+    if (g_iSetupCountdown > 0)
+    {
+        SetHudTextParams(-1.0, 0.22, 1.1, 255, 75, 75, 255, 0, 0.0, 0.0, 0.0);
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (IsClientInGame(i) && !IsFakeClient(i))
+            {
+                ShowSyncHudText(i, g_hHudSetup, "Outbreak in %d second%s...", g_iSetupCountdown, (g_iSetupCountdown == 1) ? "" : "s");
+            }
+        }
+        g_iSetupCountdown--;
+        return Plugin_Continue;
+    }
+
+    TriggerFirstInfection();
+    return Plugin_Stop;
+}
+
+void TriggerFirstInfection()
+{
+    int candidates[MAXPLAYERS + 1];
+    int freshCandidates[MAXPLAYERS + 1];
+    int totalCount = 0;
+    int freshCount = 0;
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && IsPlayerAlive(i) && TF2_GetClientTeam(i) == TFTeam_Blue)
+        {
+            candidates[totalCount++] = i;
+            if (!g_bWasAlphaLastRound[i])
+            {
+                freshCandidates[freshCount++] = i;
+            }
+        }
+    }
+
+    if (totalCount < 2)
+    {
+        PrintToChatAll("%s Solo test mode (need 2+ players for auto-infect). Use \x07FFD700!rlze_infect @me \x07EBEBEBto test Zombie side!", RLZE_CHAT_TAG);
+        g_bFirstInfectionDone = true;
+        return;
+    }
+
+    int targetZombies = RoundToCeil(float(totalCount) * g_cvInfectRatio.FloatValue);
+    if (targetZombies < 1)
+    {
+        targetZombies = 1;
+    }
+    if (targetZombies >= totalCount)
+    {
+        targetZombies = totalCount - 1;
+    }
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        g_bWasAlphaLastRound[i] = false;
+    }
+
+    int infectedSoFar = 0;
+
+    while (infectedSoFar < targetZombies && freshCount > 0)
+    {
+        int pickIdx = GetRandomInt(0, freshCount - 1);
+        int chosen = freshCandidates[pickIdx];
+        freshCandidates[pickIdx] = freshCandidates[--freshCount];
+
+        g_bWasAlphaLastRound[chosen] = true;
+        InfectPlayer(chosen, 0, true, totalCount);
+        infectedSoFar++;
+    }
+
+    while (infectedSoFar < targetZombies && totalCount > 0)
+    {
+        int pickIdx = GetRandomInt(0, totalCount - 1);
+        int chosen = candidates[pickIdx];
+        candidates[pickIdx] = candidates[--totalCount];
+
+        if (g_bIsZombie[chosen])
+        {
+            continue;
+        }
+
+        g_bWasAlphaLastRound[chosen] = true;
+        InfectPlayer(chosen, 0, true, totalCount);
+        infectedSoFar++;
+    }
+
+    g_bFirstInfectionDone = true;
+    PrintToChatAll("%s \x07FF4040%d Alpha Zombie%s \x07EBEBEBcrossed the Redline! Hold the line and escape!", RLZE_CHAT_TAG, infectedSoFar, (infectedSoFar == 1) ? "" : "s");
+
+    Call_StartForward(g_fwdFirstInfection);
+    Call_Finish();
+}
+
+void InfectPlayer(int victim, int attacker = 0, bool alpha = false, int humanSnapshot = 0)
+{
+    if (!IsClientInGame(victim))
+    {
+        return;
+    }
+
+    g_bIsZombie[victim] = true;
+    g_bIsAlpha[victim] = alpha;
+    g_bOutOfLives[victim] = false;
+    g_iLivesUsed[victim] = 0;
+
+    int baseHP = alpha ? g_cvAlphaHP.IntValue : g_cvZombieHP.IntValue;
+    if (alpha && humanSnapshot > 4)
+    {
+        int bonus = (humanSnapshot - 4) * 500;
+        baseHP += bonus;
+        if (baseHP > 20000)
+        {
+            baseHP = 20000;
+        }
+    }
+    g_iZombieMaxHP[victim] = baseHP;
+
+    DestroyEngineerBuildings(victim);
+
+    float savedPos[VEC3_LEN];
+    float savedAng[VEC3_LEN];
+    bool wasAlive = IsPlayerAlive(victim);
+    if (wasAlive)
+    {
+        GetClientAbsOrigin(victim, savedPos);
+        GetClientEyeAngles(victim, savedAng);
+    }
+
+    SwitchTeamAlive(victim, TFTeam_Red);
+
+    if (!IsPlayerAlive(victim))
+    {
+        TF2_RespawnPlayer(victim);
+    }
+    else
+    {
+        TF2_RegeneratePlayer(victim);
+    }
+
+    if (alpha)
+    {
+        TeleportToZombieSpawn(victim);
+    }
+    else if (wasAlive)
+    {
+        TeleportEntity(victim, savedPos, savedAng, NULL_VECTOR);
+    }
+
+    RequestFrame(Frame_ApplyZombieLoadout, GetClientUserId(victim));
+
+    EmitSoundToAll("vo/nemesis.mp3", victim, SNDCHAN_VOICE, SNDLEVEL_SCREAMING);
+    SendInfectionFade(victim);
+
+    if (attacker >= 1 && attacker <= MaxClients && IsClientInGame(attacker))
+    {
+        PrintToChatAll("%s \x07FF4040%N \x07EBEBEBinfected \x0766CCFF%N\x07EBEBEB!", RLZE_CHAT_TAG, attacker, victim);
+    }
+
+    Call_StartForward(g_fwdPlayerInfected);
+    Call_PushCell(victim);
+    Call_PushCell(attacker);
+    Call_PushCell(alpha);
+    Call_Finish();
+
+    if (g_bFirstInfectionDone)
+    {
+        RequestFrame(Frame_CheckWinConditions);
+    }
+}
+
+public void Frame_ApplyZombieLoadout(int userid)
+{
+    int client = GetClientOfUserId(userid);
+    if (client <= 0 || !IsClientInGame(client) || !IsPlayerAlive(client) || !g_bIsZombie[client])
+    {
+        return;
+    }
+
+    SetEntProp(client, Prop_Send, "m_CollisionGroup", COLLISION_NO_PLAYER);
+
+    TF2_RemoveWeaponSlot(client, TFWeaponSlot_Primary);
+    TF2_RemoveWeaponSlot(client, TFWeaponSlot_Secondary);
+    TF2_RemoveWeaponSlot(client, TFWeaponSlot_Grenade);
+    TF2_RemoveWeaponSlot(client, TFWeaponSlot_Building);
+    TF2_RemoveWeaponSlot(client, TFWeaponSlot_PDA);
+    TF2_RemoveWeaponSlot(client, TFWeaponSlot_Item1);
+    TF2_RemoveWeaponSlot(client, TFWeaponSlot_Item2);
+
+    StripZombieWearableShields(client);
+
+    int melee = GetPlayerWeaponSlot(client, TFWeaponSlot_Melee);
+    if (melee != -1)
+    {
+        SetEntPropEnt(client, Prop_Send, "m_hActiveWeapon", melee);
+    }
+
+    if (g_iZombieMaxHP[client] <= 0)
+    {
+        g_iZombieMaxHP[client] = g_cvZombieHP.IntValue;
+    }
+    SetEntityHealth(client, g_iZombieMaxHP[client]);
+}
+
+void StripZombieWearableShields(int client)
+{
+    int ent = -1;
+    while ((ent = FindEntityByClassname(ent, "tf_wearable_demoshield")) != -1)
+    {
+        if (GetEntPropEnt(ent, Prop_Send, "m_hOwnerEntity") == client)
+        {
+            TF2_RemoveWearable(client, ent);
+        }
+    }
+
+    ent = -1;
+    while ((ent = FindEntityByClassname(ent, "tf_wearable_razorback")) != -1)
+    {
+        if (GetEntPropEnt(ent, Prop_Send, "m_hOwnerEntity") == client)
+        {
+            TF2_RemoveWearable(client, ent);
+        }
+    }
+}
+
+void DestroyEngineerBuildings(int client)
+{
+    int ent = -1;
+    while ((ent = FindEntityByClassname(ent, "obj_*")) != -1)
+    {
+        if (HasEntProp(ent, Prop_Send, "m_hBuilder") && GetEntPropEnt(ent, Prop_Send, "m_hBuilder") == client)
+        {
+            RemoveEntity(ent);
+        }
+    }
+}
+
+void TeleportToZombieSpawn(int client)
+{
+    ArrayList spawns = new ArrayList();
+    int ent = -1;
+    while ((ent = FindEntityByClassname(ent, "info_player_teamspawn")) != -1)
+    {
+        if (GetEntProp(ent, Prop_Send, "m_iTeamNum") != view_as<int>(TFTeam_Red))
+        {
+            continue;
+        }
+        if (HasEntProp(ent, Prop_Data, "m_bDisabled") && GetEntProp(ent, Prop_Data, "m_bDisabled") != 0)
+        {
+            continue;
+        }
+        spawns.Push(ent);
+    }
+
+    if (spawns.Length > 0)
+    {
+        int chosenSpawn = spawns.Get(GetRandomInt(0, spawns.Length - 1));
+        float pos[VEC3_LEN];
+        float ang[VEC3_LEN];
+        float zeroVel[VEC3_LEN];
+        GetEntPropVector(chosenSpawn, Prop_Data, "m_vecOrigin", pos);
+        GetEntPropVector(chosenSpawn, Prop_Data, "m_angRotation", ang);
+        pos[AXIS_Z] += 4.0;
+        TeleportEntity(client, pos, ang, zeroVel);
+    }
+
+    delete spawns;
+}
+
+public Action OnClientGetMaxHealth(int client, int &maxHealth)
+{
+    if (g_cvEnabled.BoolValue && g_bIsZombie[client] && g_iZombieMaxHP[client] > 0)
+    {
+        maxHealth = g_iZombieMaxHP[client];
+        return Plugin_Changed;
+    }
+    return Plugin_Continue;
+}
+
+public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, float &damage, int &damagetype, int &weapon, float damageForce[VEC3_LEN], float damagePosition[VEC3_LEN], int damagecustom)
+{
+    if (!g_cvEnabled.BoolValue || !g_bRoundActive)
+    {
+        return Plugin_Continue;
+    }
+
+    if (attacker >= 1 && attacker <= MaxClients && attacker != victim && IsClientInGame(attacker))
+    {
+        if (!g_bFirstInfectionDone)
+        {
+            damage = 0.0;
+            return Plugin_Changed;
+        }
+
+        if (g_bIsZombie[attacker] && !g_bIsZombie[victim] && TF2_GetClientTeam(victim) == TFTeam_Blue)
+        {
+            if (TF2_GetPlayerClass(victim) == TFClass_Spy && HasEntProp(victim, Prop_Send, "m_bFeignDeathReady") && GetEntProp(victim, Prop_Send, "m_bFeignDeathReady") == 1)
+            {
+                damage = 65.0;
+                return Plugin_Changed;
+            }
+
+            InfectPlayer(victim, attacker, false);
+            return Plugin_Handled;
+        }
+    }
+
+    return Plugin_Continue;
+}
+
+public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast)
+{
+    if (!g_cvEnabled.BoolValue || !g_bRoundActive)
+    {
+        return;
+    }
+
+    int userid = event.GetInt("userid");
+    int client = GetClientOfUserId(userid);
+    if (client <= 0 || !IsClientInGame(client) || !IsPlayerAlive(client))
+    {
+        return;
+    }
+
+    SetEntProp(client, Prop_Send, "m_CollisionGroup", COLLISION_NO_PLAYER);
+
+    if (!g_bFirstInfectionDone)
+    {
+        if (TF2_GetClientTeam(client) == TFTeam_Red)
+        {
+            SwitchTeamAlive(client, TFTeam_Blue);
+            TF2_RespawnPlayer(client);
+        }
+        return;
+    }
+
+    if (!g_bIsZombie[client] && TF2_GetClientTeam(client) == TFTeam_Red)
+    {
+        g_bIsZombie[client] = true;
+        g_iZombieMaxHP[client] = g_cvZombieHP.IntValue;
+    }
+
+    if (g_bIsZombie[client])
+    {
+        if (TF2_GetClientTeam(client) != TFTeam_Red)
+        {
+            SwitchTeamAlive(client, TFTeam_Red);
+        }
+        RequestFrame(Frame_ApplyZombieLoadout, userid);
+    }
+}
+
+public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast)
+{
+    if (!g_cvEnabled.BoolValue || !g_bRoundActive || !g_bFirstInfectionDone)
+    {
+        return;
+    }
+
+    if ((event.GetInt("death_flags") & TF_DEATHFLAG_DEADRINGER) != 0)
+    {
+        return;
+    }
+
+    int userid = event.GetInt("userid");
+    int victim = GetClientOfUserId(userid);
+    if (victim <= 0 || !IsClientInGame(victim))
+    {
+        return;
+    }
+
+    if (!g_bIsZombie[victim])
+    {
+        g_bIsZombie[victim] = true;
+        g_bIsAlpha[victim] = false;
+        g_iLivesUsed[victim] = 0;
+        g_iZombieMaxHP[victim] = g_cvZombieHP.IntValue;
+        ChangeClientTeam(victim, view_as<int>(TFTeam_Red));
+        PrintToChat(victim, "%s You fell and joined the \x07FF4040Redline Horde\x07EBEBEB!", RLZE_CHAT_TAG);
+    }
+    else
+    {
+        g_iLivesUsed[victim]++;
+        int maxLives = g_bIsAlpha[victim] ? g_cvAlphaLives.IntValue : g_cvZombieLives.IntValue;
+        if (maxLives > 0 && g_iLivesUsed[victim] >= maxLives)
+        {
+            g_bOutOfLives[victim] = true;
+            RequestFrame(Frame_MoveEliminatedZombieToSpec, userid);
+            PrintToChat(victim, "%s \x07FF4040Out of Zombie lives (%d/%d)! \x07EBEBEBYou will return next round.", RLZE_CHAT_TAG, g_iLivesUsed[victim], maxLives);
+        }
+    }
+
+    RequestFrame(Frame_CheckWinConditions);
+}
+
+public void Frame_MoveEliminatedZombieToSpec(int userid)
+{
+    int client = GetClientOfUserId(userid);
+    if (client > 0 && IsClientInGame(client) && g_bOutOfLives[client] && g_bRoundActive)
+    {
+        ChangeClientTeam(client, view_as<int>(TFTeam_Spectator));
+    }
+}
+
+public Action Command_JoinTeam(int client, const char[] command, int argc)
+{
+    if (!g_cvEnabled.BoolValue || !g_bRoundActive || client <= 0 || !IsClientInGame(client))
+    {
+        return Plugin_Continue;
+    }
+
+    char arg[BUF_SMALL];
+    if (argc >= 1)
+    {
+        GetCmdArg(1, arg, sizeof(arg));
+    }
+
+    if (StrEqual(arg, "spectate", false))
+    {
+        return Plugin_Continue;
+    }
+
+    TFTeam current = TF2_GetClientTeam(client);
+    if (!g_bFirstInfectionDone)
+    {
+        if (current != TFTeam_Blue)
+        {
+            ChangeClientTeam(client, view_as<int>(TFTeam_Blue));
+            TF2_RespawnPlayer(client);
+        }
+        return Plugin_Handled;
+    }
+
+    if (g_bOutOfLives[client])
+    {
+        PrintToChat(client, "%s You are out of lives until next round.", RLZE_CHAT_TAG);
+        return Plugin_Handled;
+    }
+
+    g_bIsZombie[client] = true;
+    g_iZombieMaxHP[client] = g_cvZombieHP.IntValue;
+    if (current != TFTeam_Red)
+    {
+        ChangeClientTeam(client, view_as<int>(TFTeam_Red));
+        TF2_RespawnPlayer(client);
+    }
+    return Plugin_Handled;
+}
+
+public void Frame_CheckWinConditions()
+{
+    if (!g_bRoundActive || !g_bFirstInfectionDone)
+    {
+        return;
+    }
+
+    int aliveHumans = 0;
+    int activeZombies = 0;
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (!IsClientInGame(i))
+        {
+            continue;
+        }
+        if (TF2_GetClientTeam(i) == TFTeam_Blue && IsPlayerAlive(i))
+        {
+            aliveHumans++;
+        }
+        else if (TF2_GetClientTeam(i) == TFTeam_Red && !g_bOutOfLives[i])
+        {
+            activeZombies++;
+        }
+    }
+
+    if (aliveHumans == 0 && activeZombies > 0)
+    {
+        PrintToChatAll("%s \x07FF4040All Survivors have fallen! Zombies win!", RLZE_CHAT_TAG);
+        ForceTeamWin(TFTeam_Red);
+    }
+    else if (activeZombies == 0 && aliveHumans > 0)
+    {
+        PrintToChatAll("%s \x0766CCFFThe Zombie Horde was eliminated! Survivors win!", RLZE_CHAT_TAG);
+        ForceTeamWin(TFTeam_Blue);
+    }
+}
+
+void SpawnOrUpdateRoundTimer(int seconds)
+{
+    int timerEnt = EntRefToEntIndex(g_iRoundTimerRef);
+    if (timerEnt == INVALID_ENT_REFERENCE || !IsValidEntity(timerEnt))
+    {
+        int existing = -1;
+        while ((existing = FindEntityByClassname(existing, "team_round_timer")) != -1)
+        {
+            RemoveEntity(existing);
+        }
+
+        timerEnt = CreateEntityByName("team_round_timer");
+        if (timerEnt == -1)
+        {
+            return;
+        }
+
+        char lenStr[BUF_TINY];
+        IntToString(seconds, lenStr, sizeof(lenStr));
+        DispatchKeyValue(timerEnt, "timer_length", lenStr);
+        DispatchKeyValue(timerEnt, "max_length", lenStr);
+        DispatchKeyValue(timerEnt, "start_paused", "0");
+        DispatchKeyValue(timerEnt, "setup_length", "0");
+        DispatchKeyValue(timerEnt, "reset_time", "1");
+        DispatchKeyValue(timerEnt, "auto_countdown", "1");
+        DispatchSpawn(timerEnt);
+        ActivateEntity(timerEnt);
+
+        SetVariantInt(1);
+        AcceptEntityInput(timerEnt, "ShowInHUD");
+        AcceptEntityInput(timerEnt, "Resume");
+
+        HookSingleEntityOutput(timerEnt, "OnFinished", OnRoundTimerFinished, true);
+        g_iRoundTimerRef = EntIndexToEntRef(timerEnt);
+        return;
+    }
+
+    SetVariantInt(seconds);
+    AcceptEntityInput(timerEnt, "SetMaxTime");
+    SetVariantInt(seconds);
+    AcceptEntityInput(timerEnt, "SetTime");
+    AcceptEntityInput(timerEnt, "Resume");
+}
+
+public void OnRoundTimerFinished(const char[] output, int caller, int activator, float delay)
+{
+    if (g_bRoundActive)
+    {
+        PrintToChatAll("%s \x07FF4040Round time expired! Zombies win!", RLZE_CHAT_TAG);
+        ForceTeamWin(TFTeam_Red);
+    }
+}
+
+void ForceTeamWin(TFTeam team)
+{
+    if (!g_bRoundActive)
+    {
+        return;
+    }
+    g_bRoundActive = false;
+
+    int winEnt = FindEntityByClassname(-1, "game_round_win");
+    if (winEnt == -1)
+    {
+        winEnt = CreateEntityByName("game_round_win");
+        if (winEnt == -1)
+        {
+            return;
+        }
+        DispatchKeyValue(winEnt, "force_map_reset", "1");
+        DispatchSpawn(winEnt);
+    }
+
+    SetVariantInt(view_as<int>(team));
+    AcceptEntityInput(winEnt, "SetTeam");
+    AcceptEntityInput(winEnt, "RoundWin");
+}
+
+void SwitchTeamAlive(int client, TFTeam team)
+{
+    int lifeState = GetEntProp(client, Prop_Send, "m_lifeState");
+    SetEntProp(client, Prop_Send, "m_lifeState", 2);
+    ChangeClientTeam(client, view_as<int>(team));
+    SetEntProp(client, Prop_Send, "m_lifeState", lifeState);
+}
+
+void SendInfectionFade(int client)
+{
+    Handle msg = StartMessageOne("Fade", client);
+    if (msg != null)
+    {
+        BfWrite bf = UserMessageToBfWrite(msg);
+        bf.WriteShort(400);
+        bf.WriteShort(150);
+        bf.WriteShort(0x0001);
+        bf.WriteByte(255);
+        bf.WriteByte(50);
+        bf.WriteByte(50);
+        bf.WriteByte(90);
+        EndMessage();
+    }
+}
+
+void SetConVarSafeInt(const char[] name, int value)
+{
+    ConVar cv = FindConVar(name);
+    if (cv != null)
+    {
+        cv.SetInt(value);
+    }
+}
+
+public Action AdminCmd_ForceInfect(int client, int args)
+{
+    if (args < 1)
+    {
+        ReplyToCommand(client, "[Redline] Usage: sm_rlze_infect <#userid|name> [alpha 0/1]");
+        return Plugin_Handled;
+    }
+
+    char targetArg[BUF_MED];
+    GetCmdArg(1, targetArg, sizeof(targetArg));
+
+    bool alpha = true;
+    if (args >= 2)
+    {
+        char alphaArg[BUF_TINY];
+        GetCmdArg(2, alphaArg, sizeof(alphaArg));
+        alpha = (StringToInt(alphaArg) != 0);
+    }
+
+    int target = FindTarget(client, targetArg, false, false);
+    if (target == -1)
+    {
+        return Plugin_Handled;
+    }
+
+    g_bRoundActive = true;
+    g_bFirstInfectionDone = true;
+    InfectPlayer(target, client, alpha, GetClientCount(true));
+    return Plugin_Handled;
+}
+
+public int Native_IsPlayerZombie(Handle plugin, int numParams)
+{
+    int client = GetNativeCell(1);
+    return (client >= 1 && client <= MaxClients && g_bIsZombie[client]);
+}
+
+public int Native_IsAlphaZombie(Handle plugin, int numParams)
+{
+    int client = GetNativeCell(1);
+    return (client >= 1 && client <= MaxClients && g_bIsAlpha[client]);
+}
+
+public int Native_IsRoundActive(Handle plugin, int numParams)
+{
+    return g_bRoundActive;
+}
+
+public int Native_SetRoundTime(Handle plugin, int numParams)
+{
+    int secs = GetNativeCell(1);
+    if (secs < 30)
+    {
+        secs = 30;
+    }
+    g_iMapRoundTime = secs;
+    if (g_bRoundActive)
+    {
+        SpawnOrUpdateRoundTimer(secs);
+    }
+    return 0;
+}
+
+public int Native_InfectClient(Handle plugin, int numParams)
+{
+    int victim = GetNativeCell(1);
+    int attacker = GetNativeCell(2);
+    bool alpha = view_as<bool>(GetNativeCell(3));
+    if (victim >= 1 && victim <= MaxClients && IsClientInGame(victim))
+    {
+        InfectPlayer(victim, attacker, alpha);
+    }
+    return 0;
+}
