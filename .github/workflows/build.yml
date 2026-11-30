@@ -1,0 +1,38 @@
+name: Build Redline ZE
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Download Official SourceMod 1.12 Compiler
+        run: |
+          mkdir -p sm_compiler build/addons/sourcemod/plugins
+          LATEST=$(curl -fsSL https://sm.alliedmods.net/smdrop/1.12/sourcemod-latest-linux)
+          curl -fsSL "https://sm.alliedmods.net/smdrop/1.12/${LATEST}" | tar -xz -C sm_compiler
+
+      - name: Compile Redline ZE Modules
+        run: |
+          SPCOMP="./sm_compiler/addons/sourcemod/scripting/spcomp64"
+          SM_INC="./sm_compiler/addons/sourcemod/scripting/include"
+          REPO_INC="./addons/sourcemod/scripting/include"
+          chmod +x "$SPCOMP"
+
+          for sp in addons/sourcemod/scripting/rlze_*.sp; do
+            name=$(basename "$sp" .sp)
+            echo "Compiling ${name}.sp..."
+            "$SPCOMP" "$sp" -i"$SM_INC" -i"$REPO_INC" -o"build/addons/sourcemod/plugins/${name}.smx" -E
+          done
+
+      - name: Upload Compiled Plugin Package
+        uses: actions/upload-artifact@v4
+        with:
+          name: redline-ze-plugins
+          path: build/addons/
