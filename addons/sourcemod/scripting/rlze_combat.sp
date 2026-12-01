@@ -13,8 +13,8 @@ public Plugin myinfo =
     name        = "[Redline ZE] Combat, Knockback & Movement Physics",
     author      = RLZE_AUTHOR,
     description = "Redline ZE knockback scaling, stun immunity, Atomizer jump rule, blast nerf, and infinite ammo.",
-    version     = RLZE_VERSION,
-    url         = ""
+    version     = "1.1.1",
+    url         = "https://github.com/SRonaldooo/redline-ze"
 };
 
 ConVar g_cvKbScale;
@@ -31,12 +31,8 @@ float g_flStunImmuneUntil[MAXPLAYERS + 1];
 float g_flPreDamageVel[MAXPLAYERS + 1][VEC3_LEN];
 int   g_iSpawnPrimaryAmmo[MAXPLAYERS + 1];
 int   g_iSpawnSecondaryAmmo[MAXPLAYERS + 1];
-bool  g_bAtomizerDashAdjusted[MAXPLAYERS + 1];
-
-bool IsRedlineEnabled()
-{
-    return LibraryExists("redline_ze") && RLZE_IsEnabled();
-}
+int   g_iAirJumpsUsed[MAXPLAYERS + 1];
+int   g_iPrevButtons[MAXPLAYERS + 1];
 
 public void OnPluginStart()
 {
@@ -65,6 +61,11 @@ public void OnPluginStart()
     }
 }
 
+bool IsRedlineEnabled()
+{
+    return (!LibraryExists("redline_ze") || RLZE_IsEnabled());
+}
+
 public void OnConfigsExecuted()
 {
     if (!IsRedlineEnabled())
@@ -81,10 +82,11 @@ public void OnConfigsExecuted()
 
 public void OnClientPutInServer(int client)
 {
-    g_flStunImmuneUntil[client] = 0.0;
-    g_iSpawnPrimaryAmmo[client] = 0;
+    g_flStunImmuneUntil[client]   = 0.0;
+    g_iSpawnPrimaryAmmo[client]   = 0;
     g_iSpawnSecondaryAmmo[client] = 0;
-    g_bAtomizerDashAdjusted[client] = false;
+    g_iAirJumpsUsed[client]       = 0;
+    g_iPrevButtons[client]        = 0;
 
     SDKHook(client, SDKHook_OnTakeDamage, OnClientTakeDamage);
     SDKHook(client, SDKHook_OnTakeDamagePost, OnClientTakeDamagePost);
@@ -92,7 +94,7 @@ public void OnClientPutInServer(int client)
 
 public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast)
 {
-    if (!IsRedlineEnabled() || !RLZE_IsRoundActive())
+    if (!IsRedlineEnabled())
     {
         return;
     }
@@ -110,7 +112,7 @@ public void Frame_SnapshotSpawnAmmo(int userid)
     }
 
     g_flStunImmuneUntil[client] = 0.0;
-    g_bAtomizerDashAdjusted[client] = false;
+    g_iAirJumpsUsed[client]     = 0;
 
     if (LibraryExists("redline_ze") && !RLZE_IsPlayerZombie(client))
     {
@@ -121,7 +123,7 @@ public void Frame_SnapshotSpawnAmmo(int userid)
 
 public Action Timer_RefillHumanAmmo(Handle timer)
 {
-    if (!g_cvInfiniteAmmo.BoolValue || !IsRedlineEnabled() || !RLZE_IsRoundActive())
+    if (!g_cvInfiniteAmmo.BoolValue || !IsRedlineEnabled() || !LibraryExists("redline_ze") || !RLZE_IsRoundActive())
     {
         return Plugin_Continue;
     }
@@ -157,53 +159,54 @@ public Action Timer_RefillHumanAmmo(Handle timer)
 
 public Action OnPlayerRunCmd(int client, int &buttons)
 {
-    if (!IsRedlineEnabled() || !RLZE_IsRoundActive())
+    if (!g_cvScoutAtomizerOnly.BoolValue || !IsRedlineEnabled() || !IsClientInGame(client) || !IsPlayerAlive(client))
     {
-        return Plugin_Continue;
-    }
-
-    if (!g_cvScoutAtomizerOnly.BoolValue || !IsClientInGame(client) || !IsPlayerAlive(client))
-    {
+        g_iPrevButtons[client] = buttons;
         return Plugin_Continue;
     }
 
     if (TF2_GetPlayerClass(client) != TFClass_Scout)
     {
+        g_iPrevButtons[client] = buttons;
         return Plugin_Continue;
     }
 
     bool onGround = (GetEntityFlags(client) & FL_ONGROUND) != 0;
     if (onGround)
     {
-        g_bAtomizerDashAdjusted[client] = false;
+        g_iAirJumpsUsed[client] = 0;
+        g_iPrevButtons[client]  = buttons;
         return Plugin_Continue;
     }
 
     int melee = GetPlayerWeaponSlot(client, TFWeaponSlot_Melee);
     bool hasAtomizer = (melee != -1 && IsValidEntity(melee) && GetEntProp(melee, Prop_Send, "m_iItemDefinitionIndex") == ITEM_ATOMIZER);
+    int maxAirJumps  = hasAtomizer ? 1 : 0;
 
-    if (!hasAtomizer)
+    Action result = Plugin_Continue;
+
+    if (g_iAirJumpsUsed[client] >= maxAirJumps)
     {
         SetEntProp(client, Prop_Send, "m_iAirDash", 10);
-        return Plugin_Continue;
-    }
-
-    int activeWep = GetEntPropEnt(client, Prop_Send, "m_hActiveWeapon");
-    if (activeWep == melee && !g_bAtomizerDashAdjusted[client])
-    {
-        if (GetEntProp(client, Prop_Send, "m_iAirDash") == 0)
+        if ((buttons & IN_JUMP) != 0)
         {
-            SetEntProp(client, Prop_Send, "m_iAirDash", 1);
+            buttons &= ~IN_JUMP;
+            result = Plugin_Changed;
         }
-        g_bAtomizerDashAdjusted[client] = true;
+    }
+    else if ((buttons & IN_JUMP) != 0 && (g_iPrevButtons[client] & IN_JUMP) == 0)
+    {
+        g_iAirJumpsUsed[client]++;
+        SetEntProp(client, Prop_Send, "m_iAirDash", 0);
     }
 
-    return Plugin_Continue;
+    g_iPrevButtons[client] = buttons;
+    return result;
 }
 
 public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, float &damage, int &damagetype, int &weapon, float damageForce[VEC3_LEN], float damagePosition[VEC3_LEN], int damagecustom)
 {
-    if (!IsRedlineEnabled() || !RLZE_IsRoundActive() || !IsPlayerAlive(victim))
+    if (!IsRedlineEnabled() || !LibraryExists("redline_ze") || !RLZE_IsRoundActive() || !IsPlayerAlive(victim))
     {
         return Plugin_Continue;
     }
@@ -225,7 +228,7 @@ public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, floa
 
 public void OnClientTakeDamagePost(int victim, int attacker, int inflictor, float damage, int damagetype, int weapon, const float damageForce[VEC3_LEN], const float damagePosition[VEC3_LEN], int damagecustom)
 {
-    if (!IsRedlineEnabled() || !RLZE_IsRoundActive() || damage <= 0.0 || !IsPlayerAlive(victim))
+    if (!IsRedlineEnabled() || !LibraryExists("redline_ze") || !RLZE_IsRoundActive() || damage <= 0.0 || !IsPlayerAlive(victim))
     {
         return;
     }
