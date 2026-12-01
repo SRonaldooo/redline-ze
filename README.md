@@ -1,134 +1,133 @@
-# ☣️ Redline: Zombie Escape (`Redline ZE`)
+# 🧟 Redline: Zombie Escape (`Redline ZE`)
 
-[![Build Redline ZE](https://github.com/SRonaldooo/redline-ze/actions/workflows/build.yml/badge.svg)](https://github.com/SRonaldooo/redline-ze/actions)
-![SourceMod](https://img.shields.io/badge/SourceMod-1.12%2B%20(x64)-orange.svg)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-red.svg)](LICENSE)
+[![Build & Package](https://github.com/SRonaldooo/redline-ze/actions/workflows/build.yml/badge.svg)](https://github.com/SRonaldooo/redline-ze/actions)
+[![SourceMod 1.12+](https://img.shields.io/badge/SourceMod-1.12%2B%20(64--bit)-orange)](https://www.sourcemod.net/)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![Version](https://img.shields.io/badge/Release-v1.1.2-brightgreen)](https://github.com/SRonaldooo/redline-ze/releases)
 
-**Redline: Zombie Escape** is a modern, modular, open-source **Team Fortress 2 Zombie Escape** plugin suite written in strict SourcePawn 1.12 for 64-bit `srcds` servers.
+**Redline: Zombie Escape (`Redline ZE`)** is a modular, modern 64-bit SourceMod plugin suite for **Team Fortress 2 Zombie Escape (`ze_*`)** dedicated servers, authored by **QuickStick**.
 
-Built with **zero external gamedata dependencies**, Redline ZE survives routine TF2 updates out of the box while delivering classic tactical hold-and-run ZE gameplay: killable high-HP Zombies with life caps, predictable horizontal knockback, automatic HUD stage countdowns, smart brush highlights, and specialized Survivor class kits.
-
----
-
-## ✨ Architecture & Modules
-
-Redline ZE is split into four focused plugins sharing a clean native/forward API (`include/redline_ze.inc`):
-
-| Plugin | Role & Key Mechanics |
-|---|---|
-| **`rlze_core.smx`** | **Infection & Round Engine:** Forces Survivors onto BLU during setup, selects ~15% Alpha Zombies (with anti-back-to-back repeat protection), handles instant in-place melee infection, locks non-decaying Zombie Max HP (`15k–20k` Alpha / `9k` Regular), tracks Zombie life caps, and manages the HUD round clock. |
-| **`rlze_mapbridge.smx`** | **Map Bridge, Stage Timers & Glows:** Unlocks `+use` (`E`) buttons, registers `roundtime_new` map commands, parses `point_servercommand` console `say` callouts into up to **3 simultaneous live HUD countdowns**, and highlights visible buttons (**Green** → **Orange-Red** once triggered) and shootable breakables (**Yellow** + live HP hints) while ignoring invisible script walls. |
-| **`rlze_combat.smx`** | **Knockback, Physics & Ammo:** Replaces TF2's erratic skybox-launching damage physics with directional horizontal knockback, applies **50% KB resistance** to Zombie Heavy and damped pushback on Sentries, adds Medic Syringe slow-stun with a **3.5s stun immunity grace period**, enforces the **Atomizer-only** Scout double-jump rule, scales down rocket/sticky jump impulses, locks fixed weapon spread, and refills Survivor reserve ammo. |
-| **`rlze_classes.smx`** | **Special Class Kits & Tactical Leader:** Forces pre-spawn Engineer **Mini-Sentries** with passive live-HUD metal regeneration, grants Spies **Sapper Freeze Tripmines** and **Spy-cicle** 3-second backstab freezes, gives Zombies an HP readout on undisguised Survivors, and powers the **`!vl` Tactical Leader** vote & 3D voice-command beacon rings. |
+Built natively for **MetaMod:Source 1.12+** and **SourceMod 1.12+ (`spcomp64`)**, Redline ZE bridges classic Source ZE map logic into TF2 out of the box—complete with native **`E` (`MEDIC!` / `+use`) switch activation**, **3D glowing button orbs**, **live HUD stage countdowns**, **tuned horizontal knockback physics**, and **custom Survivor/Zombie class kits**.
 
 ---
 
-## 📦 Requirements & Installation
+## 📦 Modular Plugin Architecture
 
-### Requirements
-* **Team Fortress 2 Dedicated Server** (64-bit Linux or Windows `srcds`)
-* **MetaMod:Source 1.12+** (loaded via `metamod_x64.vdf` only)
-* **SourceMod 1.12+** (uses stock `sdktools`, `sdkhooks`, `tf2`, `tf2_stocks`, and `regex`—no third-party extensions required)
+Redline ZE is split into four independent plugins communicating through a lightweight optional-native API (`addons/sourcemod/scripting/include/redline_ze.inc`), allowing load-order independence and clean hot-reloading:
 
-### Option A: Prebuilt Release Binaries (Fastest)
-1. Download **`redline-ze-plugins.zip`** from the [**Latest Release**](https://github.com/SRonaldooo/redline-ze/releases/latest).
-2. Extract the `addons/` folder directly into your server's `tf/` directory.
-3. Restart the server or change maps (`map ze_...`)—config files will auto-generate inside `tf/cfg/sourcemod/`.
+| Plugin | File | Core Responsibilities |
+|---|---|---|
+| **Core Engine** | `rlze_core.smx` | Auto-detects `ze_*` maps (stays dormant on standard TF2 maps), manages pre-round Outbreak countdowns, scales **RED Alpha Zombie** boss HP, teleports infected hosts to RED cages, enforces melee infection & life caps, and locks/reuses the `30:00` round clock. |
+| **Map Bridge** | `rlze_mapbridge.smx` | Unlocks default TF2 **`E` (`MEDIC!`) & `+use`** on map switches (while blocking Zombie switch griefing), spawns **3D Green `env_sprite` glow orbs** on usable buttons (**Green** $\rightarrow$ **Orange-Red**), highlights true shootable breakables **Yellow** with live HP hints, deduplicates map `say` spam, and renders up to **3 simultaneous live `⏱` HUD countdowns**. |
+| **Combat & Physics** | `rlze_combat.smx` | Replaces erratic vanilla TF2 air-launches with custom horizontal knockback (class resistances + anti-sky-launch Sentry scaling), enforces the **Scout Atomizer exact double-jump** rule, adds Medic syringe slow-stuns with grace immunity, scales Survivor blast jumps, and refills reserve ammo. |
+| **Class Kits & Leader** | `rlze_classes.smx` | Equips Engineers with fast Mini-Sentries + passive metal regen, gives Spies Sapper **Cyan Freeze Tripmines** + Spy-cicle backstab freezes, provides Zombie target ESP, and powers the democratic **`!vl` Tactical Leader** 3D beacon system. |
 
-### Option B: Compile From Source
+---
+
+## ✨ What's New in `v1.1.2`
+
+* **Native TF2 `E` (`MEDIC!`) Button Activation (`rlze_mapbridge`):** Hooks `voicemenu 0 0` alongside `+use` (`IN_USE`) using a `108`-unit 3D bounding-box aim check so Survivors can press `func_button` / `func_rot_button` switches immediately with default TF2 keybinds.
+* **Anti-Grief & Lock-Safe Switch Filtering (`rlze_mapbridge`):** Prevents RED Zombies from triggering Human stage buttons early, respects `m_bLocked` and one-shot (`wait="-1"`) switch states, and announces both named and unnamed map switches in chat.
+* **3D Glowing Button Orbs & True Breakable Detection (`rlze_mapbridge`):** Attaches parented World Space Glow `env_sprite` orbs (`glow01.vmt`) to usable switches—making even invisible-hitbox buttons wrapped around static props glow bright **Green** (skipping admin-room stage buttons) and turn **Orange-Red** when pressed. Filters out `spawnflags & 1` (*Only Break on Trigger*) scripted gates so only genuinely shootable vents, barricades, and boss cores glow **Yellow**.
+* **Expanded HUD Timer Parser & Anti-Spam (`rlze_mapbridge`):** Parses `"in X seconds"`, `"for another X seconds"`, and `"for X seconds"` map callouts cleanly while deduplicating identical console `say` lines fired on the same tick.
+* **Bulletproof Scout Atomizer Jump Cap (`rlze_combat`):** Tracks actual mid-air jump edges and strips excess `IN_JUMP` inputs to guarantee **Single Jump** normally and an **exact Double Jump** (zero triple-jump bypass) when **The Atomizer** is equipped.
+
+---
+
+## 🎮 Player & Tactical Leader Controls
+
+| Input / Command | Role | Action |
+|---|---|---|
+| **`E` (`MEDIC!`)** or **`+use`** | BLU Survivors | Activate **Green**-glowing map switches & elevator panels within `108` units |
+| **Shoot Yellow Props** | BLU Survivors | Damage shootable vents, barricades & boss cores (displays live remaining HP) |
+| **Equip The Atomizer** | BLU Scout | Unlocks **1 mid-air jump** (exact double-jump; stock Scout is single-jump only) |
+| **Build Sentry (Stock Wrench)** | BLU Engineer | Deploys rapid **Mini-Sentry** + passive `+10` metal regeneration |
+| **Hold Sapper + `R` / `M1`** | BLU Spy | Plant a **Cyan Freeze Tripmine** to slow/freeze chasing Zombies |
+| **`!vl` / `/vl`** | All Players | Vote to elect a **Tactical Leader** for the current round |
+| **`MEDIC!` / `Help!`** | Tactical Leader | Drop a glowing **Green "Defend Here"** 3D beacon ring |
+| **`Go! Go! Go!`** | Tactical Leader | Drop a glowing **Blue "Advance / Fall Back"** 3D beacon ring |
+
+---
+
+## ⚙️ Installation
+
+### Option A: Precompiled Release Zip (Recommended)
+1. Ensure your 64-bit TF2 dedicated server (`srcds_win64` / `srcds_linux64`) has **[MetaMod:Source 1.12+](https://www.sourcemm.net/downloads.php?branch=master)** and **[SourceMod 1.12+](https://www.sourcemod.net/downloads.php?branch=master)** installed.
+2. Download **`redline-ze-plugins.zip`** from the latest [**GitHub Release**](https://github.com/SRonaldooo/redline-ze/releases) (or the latest green **Actions** workflow artifact).
+3. Extract the archive directly into your server's `tf/` directory so `.smx` files land in `tf/addons/sourcemod/plugins/`.
+4. Launch or restart your server on any `ze_*` map (e.g., `ze_metro_world_v1_2_tf2`), and verify all four modules are active:
+   ```text
+   sm plugins list
+   ```
+
+### Option B: Compile From Source (`spcomp64`)
+
+**Linux / Git Bash:**
 ```bash
-git clone https://github.com/SRonaldooo/redline-ze.git
-cd redline-ze
 chmod +x build.sh
-SPCOMP_PATH=/path/to/sourcemod/scripting/spcomp64 SM_INCLUDE_PATH=/path/to/sourcemod/scripting/include ./build.sh
+./build.sh
+```
+
+**Windows PowerShell:**
+```powershell
+cd C:\tf2server\tf\addons\sourcemod\scripting
+.\spcomp64.exe rlze_core.sp      -o ..\plugins\rlze_core.smx      -E
+.\spcomp64.exe rlze_mapbridge.sp -o ..\plugins\rlze_mapbridge.smx -E
+.\spcomp64.exe rlze_combat.sp    -o ..\plugins\rlze_combat.smx    -E
+.\spcomp64.exe rlze_classes.sp   -o ..\plugins\rlze_classes.smx   -E
 ```
 
 ---
 
-## 🎮 Player & Admin Controls
+## 🔧 Configuration (`tf/cfg/sourcemod/`)
 
-| Action / Command | Who | Description |
-|---|---|---|
-| **`E` (`+use`)** | Survivors | Press Green-highlighted map switches & buttons |
-| **`R` or `M1` (holding Sapper)** | Survivor Spy | Plant an armed cyan **Freeze Tripmine** at your feet (`2` per round) |
-| **`!vl` / `/vl`** | Survivors | Open menu to vote for the Round's **Tactical Leader** |
-| **`MEDIC!` / `Help!`** | Tactical Leader | Drop a **Green** *"Defend Position"* 3D beacon ring |
-| **`Go! Go! Go!`** | Tactical Leader | Drop a **Blue** *"Fall Back / Move Out"* 3D beacon ring |
-| **`Incoming!`** | Tactical Leader | Drop a **Red** *"Zombies Incoming"* 3D beacon ring |
-| **`sm_rlze_infect <#userid\|name> [0/1]`** | Admin (`slay`) | Force-infect a target player (`1` = Alpha Zombie, `0` = Regular) |
-| **`sm_rlze_leader <#userid\|name>`** | Admin (`generic`) | Force-assign a Survivor as Tactical Leader |
-
----
-
-## ⚙️ Configuration (`cfg/sourcemod/`)
-
-Each module auto-generates its own config file on first load:
-
-### `redline_ze_core.cfg`
-| ConVar | Default | Description |
-|---|---|---|
-| `sm_rlze_enabled` | `1` | Enable Redline: Zombie Escape core |
-| `sm_rlze_ze_maps_only` | `1` | Only activate Redline ZE on maps whose name starts with `ze_` (also recognises Workshop map paths) |
-| `sm_rlze_setup_time` | `9` | Seconds before Alpha Zombies are infected |
-| `sm_rlze_infect_ratio` | `0.15` | Ratio of Survivors chosen as Alpha Zombies (~15%) |
-| `sm_rlze_alpha_hp` | `15000` | Base HP for Alpha Zombies (scales up to `20000` with player count) |
-| `sm_rlze_zombie_hp` | `9000` | Base HP for Regular Zombies |
-| `sm_rlze_alpha_lives` | `4` | Max lives per round for Alpha Zombies (`0` = infinite) |
-| `sm_rlze_zombie_lives` | `3` | Max lives per round for Regular Zombies (`0` = infinite) |
-| `sm_rlze_default_roundtime` | `900` | Fallback round clock (seconds) when map omits `roundtime_new` |
+Each module auto-generates its own `.cfg` file inside `tf/cfg/sourcemod/` on first boot:
 
 ### `redline_ze_mapbridge.cfg`
 | ConVar | Default | Description |
 |---|---|---|
-| `sm_rlze_allow_point_servercmd` | `1` | Allow `sv_allow_point_servercommand "always"` on active ZE maps; set to `0` to leave the server setting untouched. When enabled, Redline restores `"official"` on non-ZE maps. **Security note:** only enable map server commands when you trust the maps installed on your server. |
-| `sm_rlze_entity_glows` | `1` | Highlight visible buttons Green and shootable breakables Yellow |
-| `sm_rlze_announce_buttons` | `1` | Announce in chat when a Survivor triggers a named map switch |
-| `sm_rlze_hud_timers` | `1` | Parse map `say` countdowns into live on-screen HUD timers |
+| `sm_rlze_entity_glows` | `1` | Spawn 3D **Green** glow orbs on usable buttons and highlight shootable breakables **Yellow**. |
+| `sm_rlze_announce_buttons` | `1` | Announce in chat when a Survivor triggers a map switch (`5s` per-switch anti-spam cooldown). |
+| `sm_rlze_hud_timers` | `1` | Parse map `say` countdowns into up to 3 simultaneous live `⏱` HUD timers. |
+| `sm_rlze_allow_point_servercmd` | `1` | Set `sv_allow_point_servercommand` to `always` on active `ze_*` maps, restoring `official` otherwise. |
 
 ### `redline_ze_combat.cfg`
 | ConVar | Default | Description |
 |---|---|---|
-| `sm_rlze_kb_scale` | `3.6` | Base Zombie knockback multiplier per damage point |
-| `sm_rlze_kb_heavy_mult` | `0.50` | Knockback multiplier on Zombie Heavy (`0.50` = 50% resist) |
-| `sm_rlze_kb_sentry_mult` | `0.35` | Knockback multiplier for Sentry Guns to prevent sky-launches |
-| `sm_rlze_kb_max_speed` | `520.0` | Maximum horizontal knockback speed cap on Zombies |
-| `sm_rlze_kb_upward_lift` | `95.0` | Upward ground lift applied on high-force hits |
-| `sm_rlze_blastjump_scale` | `0.55` | Multiplier applied to Survivor rocket/sticky jump self-velocity |
-| `sm_rlze_stun_grace` | `3.5` | Seconds of stun immunity after a Zombie is slow-stunned |
-| `sm_rlze_infinite_ammo` | `1` | Refill Survivor primary and secondary reserve ammo |
-| `sm_rlze_scout_atomizer_jump` | `1` | Restrict Scout air-jump unless The Atomizer (`#450`) is equipped |
+| `sm_rlze_kb_scale` | `3.6` | Base Zombie horizontal knockback multiplier per damage point. |
+| `sm_rlze_kb_heavy_mult` | `0.50` | Knockback multiplier on Zombie Heavy (`0.50` = `50%` resistance). |
+| `sm_rlze_kb_sentry_mult` | `0.35` | Sentry Gun knockback multiplier to prevent pinning Zombies to ceilings. |
+| `sm_rlze_kb_max_speed` | `520.0` | Maximum horizontal knockback speed (`HU/s`) applied to Zombies. |
+| `sm_rlze_kb_upward_lift` | `95.0` | Slight upward lift applied when knocking back grounded Zombies. |
+| `sm_rlze_blastjump_scale` | `0.55` | Multiplier on Survivor rocket/sticky jump impulse to prevent stage skips. |
+| `sm_rlze_stun_grace` | `3.5` | Seconds of stun immunity granted after a Zombie is syringe slow-stunned. |
+| `sm_rlze_infinite_ammo` | `1` | Automatically refill Survivor primary & secondary reserve ammo every second. |
+| `sm_rlze_scout_atomizer_jump` | `1` | Restrict Scout mid-air jump to an exact double-jump only with **The Atomizer**. |
 
-### `redline_ze_classes.cfg`
-| ConVar | Default | Description |
-|---|---|---|
-| `sm_rlze_mini_sentry_only` | `1` | Force Survivor Engineers to build Mini-Sentries |
-| `sm_rlze_engi_metal_regen` | `10` | Passive metal regenerated every 2 seconds for Survivor Engineers |
-| `sm_rlze_spy_mines` | `2` | Freeze Tripmines granted to Survivor Spies per round |
-| `sm_rlze_mine_radius` | `160.0` | Trigger and freeze shockwave radius for Spy Tripmines |
-| `sm_rlze_mine_freeze_dur` | `2.5` | Freeze-slow duration (seconds) for Spy Tripmines |
-| `sm_rlze_zombie_esp` | `1` | Show Survivor HP readout when Zombies aim at undisguised Survivors |
+> 💡 **Map Timing Tip (`redline_ze_core.cfg`):** On maps with staged spawn-cage teleporters like `ze_metro_world_v1_2_tf2` (BLU teleports at `10s`, RED cage releases at `22s`), keep `sm_rlze_infect_time` between **`9.0` and `14.0`** so Alpha Zombies are selected and moved into the RED cage right before release.
 
 ---
 
-## 🧩 Developer API (`redline_ze.inc`)
+## 📁 Repository Layout
 
-Third-party sub-plugins (shops, boss HP bars, perks) can `#include <redline_ze>` to integrate directly:
-
-```sourcepawn
-native bool RLZE_IsEnabled();
-native bool RLZE_IsPlayerZombie(int client);
-native bool RLZE_IsAlphaZombie(int client);
-native bool RLZE_IsRoundActive();
-native void RLZE_SetRoundTime(int seconds);
-native void RLZE_InfectClient(int client, int attacker = 0, bool alpha = false);
-
-forward void RLZE_OnFirstInfection();
-forward void RLZE_OnPlayerInfected(int victim, int attacker, bool alpha);
+```text
+redline-ze/
+├── .github/workflows/
+│   └── build.yml                              # Automated SourceMod 1.12 64-bit CI & Release packager
+├── addons/sourcemod/scripting/
+│   ├── include/
+│   │   └── redline_ze.inc                     # Shared constants, forwards & optional natives
+│   ├── rlze_core.sp                           # Infection, Alpha selection, life caps & round clock
+│   ├── rlze_mapbridge.sp                      # E/+use switches, 3D glow orbs & live HUD timers
+│   ├── rlze_combat.sp                         # Horizontal knockback, Atomizer cap & infinite ammo
+│   └── rlze_classes.sp                        # Engi/Spy ZE kits, Zombie ESP & !vl Tactical Leader
+├── build.sh                                   # Local Linux/WSL compilation helper
+├── LICENSE                                    # GNU General Public License v3.0
+└── README.md
 ```
 
 ---
 
-## 👤 Author & License
+## 📜 License
 
-* **Author:** **QuickStick** ([@SRonaldooo](https://github.com/SRonaldooo))
-* **License:** Released under the [GNU General Public License v3.0 (`GPL-3.0`)](LICENSE).
+Licensed under the **GNU General Public License v3.0 (`GPL-3.0`)** — see [`LICENSE`](LICENSE) for full details.
