@@ -9,17 +9,19 @@
 #include <tf2_stocks>
 #include <redline_ze>
 
-#define SF_BREAK_TRIGGER_ONLY   1
-#define SF_BUTTON_TOUCH_ACTIVATES 256
+#define SF_BREAK_TRIGGER_ONLY      1
+#define SF_BUTTON_TOUCH_ACTIVATES  256
 #define SF_BUTTON_DAMAGE_ACTIVATES 512
-#define SF_BUTTON_USE_ACTIVATES 1024
+#define SF_BUTTON_USE_ACTIVATES    1024
+
+#define FLASHLIGHT_CLICK_SND       "items/flashlight1.wav"
 
 public Plugin myinfo =
 {
     name        = "[Redline ZE] Map Bridge, Stage Timers & Entity Glows",
     author      = RLZE_AUTHOR,
-    description = "Unlocks Survivor E/+use buttons, roundtime_new, HUD stage timers, and accurate Green/Yellow highlights.",
-    version     = "1.1.2",
+    description = "Unlocks Survivor E/+use switches, F-key !fl flashlight, solo stage-win fallback, HUD timers, and 3D glows.",
+    version     = "1.1.3",
     url         = "https://github.com/SRonaldooo/redline-ze"
 };
 
@@ -34,15 +36,26 @@ ConVar g_cvGlowEntities;
 ConVar g_cvAnnounceButtons;
 ConVar g_cvHudTimers;
 ConVar g_cvAllowPointServerCmd;
+ConVar g_cvFlashlight;
+ConVar g_cvFlashlightRange;
+ConVar g_cvStageAutoWin;
 
 Regex  g_hTimeRegex;
+Regex  g_hStageWinRegex;
 Handle g_hHudTimerSync;
+Handle g_hStageWinTimer;
 
 HudCountdown g_Timers[MAX_HUD_TIMERS];
 float        g_flLastButtonAnnounce[MAX_EDICT_LIMIT];
 bool         g_bButtonPressedOnce[MAX_EDICT_LIMIT];
 int          g_iButtonSpriteRef[MAX_EDICT_LIMIT];
+int          g_iFlashlightOwner[MAX_EDICT_LIMIT];
+
 float        g_flNextUseTime[MAXPLAYERS + 1];
+bool         g_bFlashlightOn[MAXPLAYERS + 1];
+int          g_iFlashlightRef[MAXPLAYERS + 1];
+float        g_flNextFlToggle[MAXPLAYERS + 1];
+bool         g_bShownFlTip[MAXPLAYERS + 1];
 
 char         g_szLastMapSay[BUF_TEXT];
 float        g_flLastMapSayTime;
@@ -53,24 +66,40 @@ public void OnPluginStart()
     g_cvAnnounceButtons     = CreateConVar("sm_rlze_announce_buttons", "1", "Announce in chat when a Survivor triggers a map switch.", _, true, 0.0, true, 1.0);
     g_cvHudTimers           = CreateConVar("sm_rlze_hud_timers", "1", "Parse map 'say' countdowns into live HUD timers.", _, true, 0.0, true, 1.0);
     g_cvAllowPointServerCmd = CreateConVar("sm_rlze_allow_point_servercmd", "1", "Set sv_allow_point_servercommand to 'always' on active ZE maps, restoring 'official' otherwise.", _, true, 0.0, true, 1.0);
+    g_cvFlashlight          = CreateConVar("sm_rlze_flashlight", "1", "Enable F-key (+inspect) and !fl personal dynamic flashlight.", _, true, 0.0, true, 1.0);
+    g_cvFlashlightRange     = CreateConVar("sm_rlze_flashlight_range", "950.0", "Maximum reach of the personal flashlight beam in Hammer units.", _, true, 250.0, true, 2000.0);
+    g_cvStageAutoWin        = CreateConVar("sm_rlze_stage_autowin", "1", "Award fallback BLU win 5.5s after 'STAGE BEATEN' if the round has not ended yet.", _, true, 0.0, true, 1.0);
 
     AutoExecConfig(true, "redline_ze_mapbridge");
 
-    g_hTimeRegex    = new Regex("\\b(\\d+)\\s*(?:seconds?|secs?|sec|s)\\b", PCRE_CASELESS);
-    g_hHudTimerSync = CreateHudSynchronizer();
+    g_hTimeRegex     = new Regex("\\b(\\d+)\\s*(?:seconds?|secs?|sec|s)\\b", PCRE_CASELESS);
+    g_hStageWinRegex = new Regex("\\b(?:stage|level|act|map)\\s*\\d*\\s*(?:beaten|completed?|cleared|won)\\b", PCRE_CASELESS);
+    g_hHudTimerSync  = CreateHudSynchronizer();
 
     for (int i = 0; i < MAX_EDICT_LIMIT; i++)
     {
         g_iButtonSpriteRef[i] = INVALID_ENT_REFERENCE;
+        g_iFlashlightOwner[i] = 0;
+    }
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        g_iFlashlightRef[i] = INVALID_ENT_REFERENCE;
     }
 
     RegServerCmd("roundtime_new", ServerCmd_RoundTimeNew);
+    RegConsoleCmd("sm_fl", Command_ToggleFlashlight, "Toggle personal ZE flashlight.");
+    RegConsoleCmd("sm_flashlight", Command_ToggleFlashlight, "Toggle personal ZE flashlight.");
+
     AddCommandListener(Command_InterceptSay, "say");
     AddCommandListener(Command_VoiceMenuUse, "voicemenu");
+    AddCommandListener(Command_InspectListener, "+inspect_server");
 
     HookEvent("teamplay_round_start", Event_RoundStart, EventHookMode_PostNoCopy);
     HookEvent("teamplay_round_win", Event_RoundEnd, EventHookMode_PostNoCopy);
     HookEvent("teamplay_round_stalemate", Event_RoundEnd, EventHookMode_PostNoCopy);
+    HookEvent("player_spawn", Event_PlayerSpawn);
+    HookEvent("player_death", Event_PlayerDeath);
 
     CreateTimer(1.0, Timer_TickHudCountdowns, _, TIMER_REPEAT);
     CreateTimer(0.2, Timer_SetupMapEntities, _, TIMER_FLAG_NO_MAPCHANGE);
@@ -78,7 +107,9 @@ public void OnPluginStart()
 
 public void OnPluginEnd()
 {
+    CancelStageWinTimer();
     CleanupButtonSprites();
+    CleanupAllFlashlights();
 }
 
 bool IsRedlineEnabled()
@@ -97,14 +128,19 @@ bool IsClientZombieSafe(int client)
 
 public void OnConfigsExecuted()
 {
-    ConVar cvUse       = FindConVar("tf_allow_player_use");
-    ConVar cvServerCmd = FindConVar("sv_allow_point_servercommand");
+    ConVar cvUse        = FindConVar("tf_allow_player_use");
+    ConVar cvServerCmd  = FindConVar("sv_allow_point_servercommand");
+    ConVar cvFlashlight = FindConVar("mp_flashlight");
 
     if (IsRedlineEnabled())
     {
         if (cvUse != null)
         {
             cvUse.SetInt(1);
+        }
+        if (cvFlashlight != null)
+        {
+            cvFlashlight.SetInt(1);
         }
         if (cvServerCmd != null && g_cvAllowPointServerCmd.BoolValue)
         {
@@ -120,18 +156,40 @@ public void OnConfigsExecuted()
 public void OnMapStart()
 {
     PrecacheModel("materials/sprites/glow01.vmt", true);
+    PrecacheSound(FLASHLIGHT_CLICK_SND, true);
+
     ClearAllHudTimers();
-    g_szLastMapSay[0]  = '\0';
-    g_flLastMapSayTime = 0.0;
+    g_szLastMapSay[AXIS_X] = '\0';
+    g_flLastMapSayTime     = 0.0;
 
     for (int i = 1; i <= MaxClients; i++)
     {
-        g_flNextUseTime[i] = 0.0;
+        g_flNextUseTime[i]  = 0.0;
+        g_flNextFlToggle[i] = 0.0;
+        g_bShownFlTip[i]    = false;
+        g_iFlashlightRef[i] = INVALID_ENT_REFERENCE;
     }
+}
+
+public void OnMapEnd()
+{
+    CancelStageWinTimer();
+    CleanupAllFlashlights();
+}
+
+public void OnClientDisconnect(int client)
+{
+    DestroyFlashlightEntity(client);
+    g_bFlashlightOn[client]  = false;
+    g_bShownFlTip[client]    = false;
+    g_flNextFlToggle[client] = 0.0;
+    g_flNextUseTime[client]  = 0.0;
 }
 
 public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
 {
+    CancelStageWinTimer();
+
     if (!IsRedlineEnabled())
     {
         return;
@@ -143,8 +201,252 @@ public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
 
 public void Event_RoundEnd(Event event, const char[] name, bool dontBroadcast)
 {
+    CancelStageWinTimer();
     ClearAllHudTimers();
     CleanupButtonSprites();
+    CleanupAllFlashlights();
+}
+
+public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast)
+{
+    if (!IsRedlineEnabled())
+    {
+        return;
+    }
+
+    RequestFrame(Frame_OnPlayerSpawnPost, event.GetInt("userid"));
+}
+
+public void Frame_OnPlayerSpawnPost(int userid)
+{
+    int client = GetClientOfUserId(userid);
+    if (client <= 0 || !IsClientInGame(client) || IsFakeClient(client) || !IsPlayerAlive(client))
+    {
+        return;
+    }
+
+    if (g_cvFlashlight.BoolValue)
+    {
+        if (g_bFlashlightOn[client])
+        {
+            EnsureFlashlightEntity(client);
+        }
+        else if (!g_bShownFlTip[client])
+        {
+            g_bShownFlTip[client] = true;
+            PrintToChat(client, "%s \x07EBEBEBDark tunnel ahead? Press \x07FFD700F \x07EBEBEB(or type \x07FFD700!fl\x07EBEBEB) to toggle your Flashlight!", RLZE_CHAT_TAG);
+        }
+    }
+}
+
+public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast)
+{
+    int client = GetClientOfUserId(event.GetInt("userid"));
+    if (client > 0)
+    {
+        DestroyFlashlightEntity(client);
+    }
+}
+
+// ========================================================================
+// F-Key (+inspect_server), impulse 100 & !fl Personal Dynamic Flashlight
+// ========================================================================
+
+public Action Command_ToggleFlashlight(int client, int args)
+{
+    if (!IsRedlineEnabled() || !g_cvFlashlight.BoolValue || client <= 0 || !IsClientInGame(client))
+    {
+        return Plugin_Handled;
+    }
+
+    ToggleClientFlashlight(client, true);
+    return Plugin_Handled;
+}
+
+public Action Command_InspectListener(int client, const char[] command, int argc)
+{
+    if (IsRedlineEnabled() && g_cvFlashlight.BoolValue && client > 0 && IsClientInGame(client) && IsPlayerAlive(client))
+    {
+        ToggleClientFlashlight(client, false);
+    }
+    return Plugin_Continue;
+}
+
+public Action OnClientCommandKeyValues(int client, KeyValues kv)
+{
+    if (!IsRedlineEnabled() || !g_cvFlashlight.BoolValue || client <= 0 || !IsClientInGame(client) || !IsPlayerAlive(client))
+    {
+        return Plugin_Continue;
+    }
+
+    char cmd[BUF_SMALL];
+    if (kv.GetSectionName(cmd, sizeof(cmd)) && StrEqual(cmd, "+inspect_server", false))
+    {
+        ToggleClientFlashlight(client, false);
+    }
+    return Plugin_Continue;
+}
+
+void ToggleClientFlashlight(int client, bool notifyChat)
+{
+    if (IsFakeClient(client))
+    {
+        return;
+    }
+
+    float now = GetGameTime();
+    if (now < g_flNextFlToggle[client])
+    {
+        return;
+    }
+    g_flNextFlToggle[client] = now + 0.30;
+
+    g_bFlashlightOn[client] = !g_bFlashlightOn[client];
+
+    if (g_bFlashlightOn[client] && IsPlayerAlive(client))
+    {
+        EnsureFlashlightEntity(client);
+        UpdateClientFlashlightPos(client);
+    }
+    else
+    {
+        DestroyFlashlightEntity(client);
+    }
+
+    EmitSoundToClient(client, FLASHLIGHT_CLICK_SND, _, SNDCHAN_ITEM, SNDLEVEL_NORMAL, SND_NOFLAGS, 0.65);
+
+    if (notifyChat)
+    {
+        PrintToChat(client, "%s \x07EBEBEBFlashlight: %s", RLZE_CHAT_TAG, g_bFlashlightOn[client] ? "\x073BFF6FON" : "\x07FF5050OFF");
+    }
+}
+
+void EnsureFlashlightEntity(int client)
+{
+    int existing = EntRefToEntIndex(g_iFlashlightRef[client]);
+    if (existing != INVALID_ENT_REFERENCE && IsValidEntity(existing))
+    {
+        return;
+    }
+
+    int light = CreateEntityByName("light_dynamic");
+    if (light == -1)
+    {
+        return;
+    }
+
+    DispatchKeyValue(light, "_light", "250 250 235 255");
+    DispatchKeyValue(light, "brightness", "5");
+    DispatchKeyValueFloat(light, "spotlight_radius", 320.0);
+    DispatchKeyValueFloat(light, "distance", 480.0);
+    DispatchKeyValue(light, "inner_cone", "45");
+    DispatchKeyValue(light, "cone", "75");
+    DispatchKeyValue(light, "style", "0");
+    DispatchSpawn(light);
+    ActivateEntity(light);
+    AcceptEntityInput(light, "TurnOn");
+
+    if (light > 0 && light < MAX_EDICT_LIMIT)
+    {
+        g_iFlashlightOwner[light] = client;
+    }
+
+    SDKHook(light, SDKHook_SetTransmit, OnFlashlightTransmit);
+    g_iFlashlightRef[client] = EntIndexToEntRef(light);
+}
+
+public Action OnFlashlightTransmit(int entity, int client)
+{
+    if (entity > 0 && entity < MAX_EDICT_LIMIT && g_iFlashlightOwner[entity] == client)
+    {
+        return Plugin_Continue;
+    }
+    return Plugin_Handled;
+}
+
+void UpdateClientFlashlightPos(int client)
+{
+    int light = EntRefToEntIndex(g_iFlashlightRef[client]);
+    if (light == INVALID_ENT_REFERENCE || !IsValidEntity(light))
+    {
+        g_iFlashlightRef[client] = INVALID_ENT_REFERENCE;
+        return;
+    }
+
+    float eyePos[VEC3_LEN];
+    float eyeAng[VEC3_LEN];
+    float fwd[VEC3_LEN];
+    GetClientEyePosition(client, eyePos);
+    GetClientEyeAngles(client, eyeAng);
+    GetAngleVectors(eyeAng, fwd, NULL_VECTOR, NULL_VECTOR);
+
+    Handle trace = TR_TraceRayFilterEx(eyePos, eyeAng, MASK_SHOT, RayType_Infinite, TraceFilter_IgnorePlayers, client);
+
+    float endPos[VEC3_LEN];
+    float maxDist = g_cvFlashlightRange.FloatValue;
+
+    if (TR_DidHit(trace))
+    {
+        TR_GetEndPosition(endPos, trace);
+        float dist = GetVectorDistance(eyePos, endPos);
+        if (dist > maxDist)
+        {
+            for (int axis = AXIS_X; axis <= AXIS_Z; axis++)
+            {
+                endPos[axis] = eyePos[axis] + (fwd[axis] * maxDist);
+            }
+        }
+        else
+        {
+            float pullBack = (dist > 28.0) ? 20.0 : (dist * 0.5);
+            for (int axis = AXIS_X; axis <= AXIS_Z; axis++)
+            {
+                endPos[axis] -= fwd[axis] * pullBack;
+            }
+        }
+    }
+    else
+    {
+        for (int axis = AXIS_X; axis <= AXIS_Z; axis++)
+        {
+            endPos[axis] = eyePos[axis] + (fwd[axis] * maxDist);
+        }
+    }
+
+    delete trace;
+    TeleportEntity(light, endPos, eyeAng, NULL_VECTOR);
+}
+
+public bool TraceFilter_IgnorePlayers(int entity, int contentsMask, any data)
+{
+    if (entity >= 1 && entity <= MaxClients)
+    {
+        return false;
+    }
+    return true;
+}
+
+void DestroyFlashlightEntity(int client)
+{
+    int light = EntRefToEntIndex(g_iFlashlightRef[client]);
+    if (light != INVALID_ENT_REFERENCE && IsValidEntity(light))
+    {
+        if (light > 0 && light < MAX_EDICT_LIMIT)
+        {
+            g_iFlashlightOwner[light] = 0;
+        }
+        AcceptEntityInput(light, "TurnOff");
+        RemoveEntity(light);
+    }
+    g_iFlashlightRef[client] = INVALID_ENT_REFERENCE;
+}
+
+void CleanupAllFlashlights()
+{
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        DestroyFlashlightEntity(i);
+    }
 }
 
 // ========================================================================
@@ -174,11 +476,25 @@ public Action Command_VoiceMenuUse(int client, const char[] command, int argc)
     return Plugin_Continue;
 }
 
-public Action OnPlayerRunCmd(int client, int &buttons)
+public Action OnPlayerRunCmd(int client, int &buttons, int &impulse)
 {
-    if (!IsRedlineEnabled() || !IsClientInGame(client) || !IsPlayerAlive(client))
+    if (!IsRedlineEnabled() || !IsClientInGame(client) || !IsPlayerAlive(client) || IsFakeClient(client))
     {
         return Plugin_Continue;
+    }
+
+    Action res = Plugin_Continue;
+
+    if (impulse == 100 && g_cvFlashlight.BoolValue)
+    {
+        ToggleClientFlashlight(client, false);
+        impulse = 0;
+        res = Plugin_Changed;
+    }
+
+    if (g_bFlashlightOn[client] && g_cvFlashlight.BoolValue)
+    {
+        UpdateClientFlashlightPos(client);
     }
 
     if ((buttons & IN_USE) != 0)
@@ -186,12 +502,11 @@ public Action OnPlayerRunCmd(int client, int &buttons)
         TryPressLookedAtButton(client);
     }
 
-    return Plugin_Continue;
+    return res;
 }
 
 bool TryPressLookedAtButton(int client)
 {
-    // Block RED Zombies from pressing Human stage switches early
     if (IsClientZombieSafe(client))
     {
         return false;
@@ -234,7 +549,6 @@ int FindAimedButton(int client, const char[] classname)
 
     while ((ent = FindEntityByClassname(ent, classname)) != -1)
     {
-        // Respect locked buttons & one-shot wait='-1' buttons already triggered
         if (HasEntProp(ent, Prop_Data, "m_bLocked") && GetEntProp(ent, Prop_Data, "m_bLocked") != 0)
         {
             continue;
@@ -248,7 +562,6 @@ int FindAimedButton(int client, const char[] classname)
             }
         }
 
-        // Only allow E/+use on buttons designed for +use (spawnflags 1024) or touch
         int spawnFlags = GetEntProp(ent, Prop_Data, "m_spawnflags");
         if ((spawnFlags & (SF_BUTTON_USE_ACTIVATES | SF_BUTTON_TOUCH_ACTIVATES)) == 0 &&
             (spawnFlags & SF_BUTTON_DAMAGE_ACTIVATES) != 0)
@@ -317,7 +630,7 @@ float ClampFloat(float val, float minVal, float maxVal)
 }
 
 // ========================================================================
-// Map Server Commands & HUD Stage Countdown Parser
+// Map Server Commands, Stage-Win Fallback & HUD Stage Countdown Parser
 // ========================================================================
 
 public Action ServerCmd_RoundTimeNew(int args)
@@ -355,7 +668,6 @@ public Action Command_InterceptSay(int client, const char[] command, int argc)
         return Plugin_Handled;
     }
 
-    // Deduplicate identical map 'say' lines fired 3x-5x on the exact same tick
     float now = GetGameTime();
     if ((now - g_flLastMapSayTime) < 0.15 && StrEqual(rawText, g_szLastMapSay, false))
     {
@@ -365,6 +677,13 @@ public Action Command_InterceptSay(int client, const char[] command, int argc)
     g_flLastMapSayTime = now;
 
     PrintToChatAll("\x07FF3B3B[Map] \x07FFD700%s", rawText);
+
+    // Fallback stage-win check (advances stage cleanly in solo runs or if a zombie escapes the nuke)
+    if (g_cvStageAutoWin.BoolValue && g_hStageWinRegex != null && g_hStageWinRegex.Match(rawText) > 0)
+    {
+        CancelStageWinTimer();
+        g_hStageWinTimer = CreateTimer(5.5, Timer_ForceStageBlueWin);
+    }
 
     if (g_cvHudTimers.BoolValue && g_hTimeRegex != null && g_hTimeRegex.Match(rawText) > 0)
     {
@@ -381,6 +700,45 @@ public Action Command_InterceptSay(int client, const char[] command, int argc)
     }
 
     return Plugin_Handled;
+}
+
+void CancelStageWinTimer()
+{
+    if (g_hStageWinTimer != null)
+    {
+        delete g_hStageWinTimer;
+        g_hStageWinTimer = null;
+    }
+}
+
+public Action Timer_ForceStageBlueWin(Handle timer)
+{
+    g_hStageWinTimer = null;
+
+    if (!IsRedlineEnabled())
+    {
+        return Plugin_Stop;
+    }
+
+    int winEnt = CreateEntityByName("game_round_win");
+    if (winEnt != -1)
+    {
+        DispatchKeyValue(winEnt, "force_map_reset", "1");
+        DispatchKeyValue(winEnt, "switch_teams", "0");
+        DispatchKeyValue(winEnt, "TeamNum", "3");
+        DispatchSpawn(winEnt);
+
+        SetVariantString("OnRoundWin !self:Kill::0.2:1");
+        AcceptEntityInput(winEnt, "AddOutput");
+
+        SetVariantInt(view_as<int>(TFTeam_Blue));
+        AcceptEntityInput(winEnt, "SetTeam");
+        AcceptEntityInput(winEnt, "RoundWin");
+
+        PrintToChatAll("%s \x0766CCFFStage cleared! \x07EBEBEBAdvancing to next stage...", RLZE_CHAT_TAG);
+    }
+
+    return Plugin_Stop;
 }
 
 void CleanMapBannerText(char[] buffer, int maxlen)
@@ -572,7 +930,6 @@ void SetupMapButtons(const char[] classname)
             continue;
         }
 
-        // Skip admin room buttons (s1_button / s2_button) so players aren't distracted
         char targetName[BUF_MED];
         GetEntPropString(ent, Prop_Data, "m_iName", targetName, sizeof(targetName));
         if (StrEqual(targetName, "s1_button", false) || StrEqual(targetName, "s2_button", false))
@@ -645,7 +1002,6 @@ void SetupMapBreakables(const char[] classname)
         int takeDmg    = GetEntProp(ent, Prop_Data, "m_takedamage");
         int spawnFlags = GetEntProp(ent, Prop_Data, "m_spawnflags");
 
-        // Exclude trigger-only doors/barriers (spawnflags & 1) like metro_gate3 / metro_gate4!
         if (hp <= 0 || takeDmg <= 0 || (spawnFlags & SF_BREAK_TRIGGER_ONLY) != 0)
         {
             continue;
