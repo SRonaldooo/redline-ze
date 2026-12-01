@@ -3,11 +3,11 @@
 [![Build & Package](https://github.com/SRonaldooo/redline-ze/actions/workflows/build.yml/badge.svg)](https://github.com/SRonaldooo/redline-ze/actions)
 [![SourceMod 1.12+](https://img.shields.io/badge/SourceMod-1.12%2B%20(64--bit)-orange)](https://www.sourcemod.net/)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Release-v1.1.2-brightgreen)](https://github.com/SRonaldooo/redline-ze/releases)
+[![Version](https://img.shields.io/badge/Release-v1.1.3-brightgreen)](https://github.com/SRonaldooo/redline-ze/releases)
 
 **Redline: Zombie Escape (`Redline ZE`)** is a modular, modern 64-bit SourceMod plugin suite for **Team Fortress 2 Zombie Escape (`ze_*`)** dedicated servers, authored by **QuickStick**.
 
-Built natively for **MetaMod:Source 1.12+** and **SourceMod 1.12+ (`spcomp64`)**, Redline ZE bridges classic Source ZE map logic into TF2 out of the box—complete with native **`E` (`MEDIC!` / `+use`) switch activation**, **3D glowing button orbs**, **live HUD stage countdowns**, **tuned horizontal knockback physics**, and **custom Survivor/Zombie class kits**.
+Built natively for **MetaMod:Source 1.12+** and **SourceMod 1.12+ (`spcomp64`)**, Redline ZE bridges classic Source ZE map logic into TF2 out of the box—with native **`E` (`MEDIC!` / `+use`) switch activation**, **3D glowing button orbs**, **live HUD stage countdowns**, **client-isolated personal flashlights**, a **solo/stuck-Zombie stage-win fallback**, **tuned horizontal knockback physics**, and **custom Survivor/Zombie class kits**.
 
 ---
 
@@ -18,19 +18,23 @@ Redline ZE is split into four independent plugins communicating through a lightw
 | Plugin | File | Core Responsibilities |
 |---|---|---|
 | **Core Engine** | `rlze_core.smx` | Auto-detects `ze_*` maps (stays dormant on standard TF2 maps), manages pre-round Outbreak countdowns, scales **RED Alpha Zombie** boss HP, teleports infected hosts to RED cages, enforces melee infection & life caps, and locks/reuses the `30:00` round clock. |
-| **Map Bridge** | `rlze_mapbridge.smx` | Unlocks default TF2 **`E` (`MEDIC!`) & `+use`** on map switches (while blocking Zombie switch griefing), spawns **3D Green `env_sprite` glow orbs** on usable buttons (**Green** $\rightarrow$ **Orange-Red**), highlights true shootable breakables **Yellow** with live HP hints, deduplicates map `say` spam, and renders up to **3 simultaneous live `⏱` HUD countdowns**. |
+| **Map Bridge** | `rlze_mapbridge.smx` | Unlocks default TF2 **`E` (`MEDIC!`) & `+use`** on map switches (while blocking Zombie switch griefing), spawns **3D Green `env_sprite` glow orbs** on usable buttons (Green → Orange-Red), highlights true shootable breakables **Yellow** with live HP hints, deduplicates map `say` spam, renders up to **3 live `⏱` HUD countdowns**, provides an **owner-only dynamic flashlight**, and adds a **solo/stuck-Zombie stage-win fallback**. |
 | **Combat & Physics** | `rlze_combat.smx` | Replaces erratic vanilla TF2 air-launches with custom horizontal knockback (class resistances + anti-sky-launch Sentry scaling), enforces the **Scout Atomizer exact double-jump** rule, adds Medic syringe slow-stuns with grace immunity, scales Survivor blast jumps, and refills reserve ammo. |
 | **Class Kits & Leader** | `rlze_classes.smx` | Equips Engineers with fast Mini-Sentries + passive metal regen, gives Spies Sapper **Cyan Freeze Tripmines** + Spy-cicle backstab freezes, provides Zombie target ESP, and powers the democratic **`!vl` Tactical Leader** 3D beacon system. |
 
 ---
 
-## ✨ What's New in `v1.1.2`
+## ✨ What's New in `v1.1.3`
+
+Includes the v1.1.2 map-switch, glow, HUD and Atomizer refinements, plus the following additions:
 
 * **Native TF2 `E` (`MEDIC!`) Button Activation (`rlze_mapbridge`):** Hooks `voicemenu 0 0` alongside `+use` (`IN_USE`) using a `108`-unit 3D bounding-box aim check so Survivors can press `func_button` / `func_rot_button` switches immediately with default TF2 keybinds.
 * **Anti-Grief & Lock-Safe Switch Filtering (`rlze_mapbridge`):** Prevents RED Zombies from triggering Human stage buttons early, respects `m_bLocked` and one-shot (`wait="-1"`) switch states, and announces both named and unnamed map switches in chat.
 * **3D Glowing Button Orbs & True Breakable Detection (`rlze_mapbridge`):** Attaches parented World Space Glow `env_sprite` orbs (`glow01.vmt`) to usable switches—making even invisible-hitbox buttons wrapped around static props glow bright **Green** (skipping admin-room stage buttons) and turn **Orange-Red** when pressed. Filters out `spawnflags & 1` (*Only Break on Trigger*) scripted gates so only genuinely shootable vents, barricades, and boss cores glow **Yellow**.
 * **Expanded HUD Timer Parser & Anti-Spam (`rlze_mapbridge`):** Parses `"in X seconds"`, `"for another X seconds"`, and `"for X seconds"` map callouts cleanly while deduplicating identical console `say` lines fired on the same tick.
 * **Bulletproof Scout Atomizer Jump Cap (`rlze_combat`):** Tracks actual mid-air jump edges and strips excess `IN_JUMP` inputs to guarantee **Single Jump** normally and an **exact Double Jump** (zero triple-jump bypass) when **The Atomizer** is equipped.
+* **Client-Isolated Personal Flashlight (`rlze_mapbridge`):** Toggle with the default **`F`** (`+inspect_server`), `!fl`, `!flashlight`, or `impulse 100`. The plugin creates a traced `light_dynamic`, updates it along the owner's view, and uses `SDKHook_SetTransmit` so only that client receives the light entity. `sm_rlze_flashlight` controls the feature and `sm_rlze_flashlight_range` sets its beam endpoint range. The on/off preference survives round transitions; the entity is recreated after spawn and cleaned up on death, disconnect, map/round end or plugin unload.
+* **Solo & Stuck-Zombie Stage-Win Fallback (`rlze_mapbridge`):** Recognizes stage-clear map banners such as `STAGE 1 BEATEN`. If the round has not ended after **5.5 seconds**, it creates a temporary `game_round_win` configured for BLU (`TeamNum 3`, `force_map_reset 1`, `switch_teams 0`) to advance the stage. The timer is cancelled on round start/end, map end and plugin unload so normal map wins take precedence.
 
 ---
 
@@ -39,6 +43,7 @@ Redline ZE is split into four independent plugins communicating through a lightw
 | Input / Command | Role | Action |
 |---|---|---|
 | **`E` (`MEDIC!`)** or **`+use`** | BLU Survivors | Activate **Green**-glowing map switches & elevator panels within `108` units |
+| **`F` (`+inspect_server`)**, `!fl`, `!flashlight`, or `impulse 100` | All human players | Toggle a personal dynamic flashlight; its light entity is transmitted only to its owner |
 | **Shoot Yellow Props** | BLU Survivors | Damage shootable vents, barricades & boss cores (displays live remaining HP) |
 | **Equip The Atomizer** | BLU Scout | Unlocks **1 mid-air jump** (exact double-jump; stock Scout is single-jump only) |
 | **Build Sentry (Stock Wrench)** | BLU Engineer | Deploys rapid **Mini-Sentry** + passive `+10` metal regeneration |
@@ -90,6 +95,9 @@ Each module auto-generates its own `.cfg` file inside `tf/cfg/sourcemod/` on fir
 | `sm_rlze_announce_buttons` | `1` | Announce in chat when a Survivor triggers a map switch (`5s` per-switch anti-spam cooldown). |
 | `sm_rlze_hud_timers` | `1` | Parse map `say` countdowns into up to 3 simultaneous live `⏱` HUD timers. |
 | `sm_rlze_allow_point_servercmd` | `1` | Set `sv_allow_point_servercommand` to `always` on active `ze_*` maps, restoring `official` otherwise. |
+| `sm_rlze_flashlight` | `1` | Enable the personal `F` / `!fl` / `!flashlight` / `impulse 100` dynamic flashlight. |
+| `sm_rlze_flashlight_range` | `950.0` | Maximum beam endpoint distance in Hammer units. |
+| `sm_rlze_stage_autowin` | `1` | Enable the 5.5-second BLU stage-win fallback after a recognized stage-clear banner. |
 
 ### `redline_ze_combat.cfg`
 | ConVar | Default | Description |
@@ -118,7 +126,7 @@ redline-ze/
 │   ├── include/
 │   │   └── redline_ze.inc                     # Shared constants, forwards & optional natives
 │   ├── rlze_core.sp                           # Infection, Alpha selection, life caps & round clock
-│   ├── rlze_mapbridge.sp                      # E/+use switches, 3D glow orbs & live HUD timers
+│   ├── rlze_mapbridge.sp                      # E/+use switches, 3D glow orbs, flashlight & stage-win fallback
 │   ├── rlze_combat.sp                         # Horizontal knockback, Atomizer cap & infinite ammo
 │   └── rlze_classes.sp                        # Engi/Spy ZE kits, Zombie ESP & !vl Tactical Leader
 ├── build.sh                                   # Local Linux/WSL compilation helper
