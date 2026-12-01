@@ -112,7 +112,7 @@ Each module auto-generates its own `.cfg` file inside `tf/cfg/sourcemod/` on fir
 | `sm_rlze_infinite_ammo` | `1` | Automatically refill Survivor primary & secondary reserve ammo every second. |
 | `sm_rlze_scout_atomizer_jump` | `1` | Restrict Scout mid-air jump to an exact double-jump only with **The Atomizer**. |
 
-> 💡 **Map Timing Tip (`redline_ze_core.cfg`):** On maps with staged spawn-cage teleporters like `ze_metro_world_v1_2_tf2` (BLU teleports at `10s`, RED cage releases at `22s`), keep `sm_rlze_infect_time` between **`9.0` and `14.0`** so Alpha Zombies are selected and moved into the RED cage right before release.
+> 💡 **Map Timing Tip (`redline_ze_core.cfg`):** On maps with staged spawn-cage teleporters like `ze_metro_world_v1_2_tf2` (BLU teleports at `10s`, RED cage releases at `22s`), keep `sm_rlze_setup_time` between **`9.0` and `14.0`** so Alpha Zombies are selected and moved into the RED cage right before release.
 
 ---
 
