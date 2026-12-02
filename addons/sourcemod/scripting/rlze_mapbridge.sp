@@ -193,6 +193,7 @@ void LoadCurrentMapProfile()
 
     char mapName[BUF_MED];
     GetCurrentMap(mapName, sizeof(mapName));
+    GetMapDisplayName(mapName, mapName, sizeof(mapName));
     StrToLowerInPlace(mapName);
 
     char cfgPath[PLATFORM_MAX_PATH];
