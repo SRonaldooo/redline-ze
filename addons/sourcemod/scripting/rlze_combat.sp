@@ -315,9 +315,9 @@ bool HandleLadderMovement(int client, int buttons)
     SetEntityGravity(client, 0.001);
 
     float eyeAngles[VEC3_LEN];
-    float forward[VEC3_LEN];
+    float vecForward[VEC3_LEN];
     GetClientEyeAngles(client, eyeAngles);
-    GetAngleVectors(eyeAngles, forward, NULL_VECTOR, NULL_VECTOR);
+    GetAngleVectors(eyeAngles, vecForward, NULL_VECTOR, NULL_VECTOR);
 
     float velocity[VEC3_LEN];
     GetEntPropVector(client, Prop_Data, "m_vecVelocity", velocity);
@@ -332,8 +332,8 @@ bool HandleLadderMovement(int client, int buttons)
 
         if (normalLength < 0.01)
         {
-            ladderNormal[AXIS_X] = -forward[AXIS_X];
-            ladderNormal[AXIS_Y] = -forward[AXIS_Y];
+            ladderNormal[AXIS_X] = -vecForward[AXIS_X];
+            ladderNormal[AXIS_Y] = -vecForward[AXIS_Y];
             normalLength = SquareRoot(
                 ladderNormal[AXIS_X] * ladderNormal[AXIS_X]
                 + ladderNormal[AXIS_Y] * ladderNormal[AXIS_Y]
@@ -394,18 +394,18 @@ bool IsPlayerTouchingLadder(int client, float ladderNormal[VEC3_LEN])
     float start[VEC3_LEN];
     float end[VEC3_LEN];
     float eyeAngles[VEC3_LEN];
-    float forward[VEC3_LEN];
+    float vecForward[VEC3_LEN];
     float hullMins[VEC3_LEN] = { -4.0, -4.0, -4.0 };
     float hullMaxs[VEC3_LEN] = {  4.0,  4.0,  4.0 };
 
     GetClientAbsOrigin(client, start);
     start[AXIS_Z] += 36.0;
     GetClientEyeAngles(client, eyeAngles);
-    GetAngleVectors(eyeAngles, forward, NULL_VECTOR, NULL_VECTOR);
+    GetAngleVectors(eyeAngles, vecForward, NULL_VECTOR, NULL_VECTOR);
 
     for (int axis = AXIS_X; axis <= AXIS_Z; axis++)
     {
-        end[axis] = start[axis] + (forward[axis] * 6.0);
+        end[axis] = start[axis] + (vecForward[axis] * 6.0);
     }
 
     Handle trace = TR_TraceHullFilterEx(
