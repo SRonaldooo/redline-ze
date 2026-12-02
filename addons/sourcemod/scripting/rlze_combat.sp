@@ -12,8 +12,8 @@ public Plugin myinfo =
 {
     name        = "[Redline ZE] Combat, Knockback & Movement Physics",
     author      = RLZE_AUTHOR,
-    description = "Redline ZE knockback scaling, stun immunity, Atomizer jump rule, blast nerf, and infinite ammo.",
-    version     = "1.1.1",
+    description = "Redline ZE knockback scaling, Scout Atomizer jump cap, CS:S ladder movement, stun immunity, blast nerf, and infinite ammo.",
+    version     = "1.2.0",
     url         = "https://github.com/SRonaldooo/redline-ze"
 };
 
@@ -26,6 +26,7 @@ ConVar g_cvBlastJumpScale;
 ConVar g_cvStunCooldown;
 ConVar g_cvInfiniteAmmo;
 ConVar g_cvScoutAtomizerOnly;
+ConVar g_cvLadders;
 
 float g_flStunImmuneUntil[MAXPLAYERS + 1];
 float g_flPreDamageVel[MAXPLAYERS + 1][VEC3_LEN];
@@ -33,6 +34,8 @@ int   g_iSpawnPrimaryAmmo[MAXPLAYERS + 1];
 int   g_iSpawnSecondaryAmmo[MAXPLAYERS + 1];
 int   g_iAirJumpsUsed[MAXPLAYERS + 1];
 int   g_iPrevButtons[MAXPLAYERS + 1];
+bool  g_bOnLadder[MAXPLAYERS + 1];
+float g_flLadderDetachUntil[MAXPLAYERS + 1];
 
 public void OnPluginStart()
 {
@@ -45,10 +48,12 @@ public void OnPluginStart()
     g_cvStunCooldown      = CreateConVar("sm_rlze_stun_grace", "3.5", "Seconds of stun immunity after a Zombie is slow-stunned.", _, true, 0.5, true, 15.0);
     g_cvInfiniteAmmo      = CreateConVar("sm_rlze_infinite_ammo", "1", "Refill Survivor primary and secondary reserve ammo.", _, true, 0.0, true, 1.0);
     g_cvScoutAtomizerOnly = CreateConVar("sm_rlze_scout_atomizer_jump", "1", "Restrict Scout air-jump unless The Atomizer is equipped.", _, true, 0.0, true, 1.0);
+    g_cvLadders           = CreateConVar("sm_rlze_ladders", "1", "Enable CS:S func_ladder climbing movement.", _, true, 0.0, true, 1.0);
 
     AutoExecConfig(true, "redline_ze_combat");
 
     HookEvent("player_spawn", Event_PlayerSpawn);
+    HookEvent("player_death", Event_PlayerDeath);
 
     CreateTimer(1.0, Timer_RefillHumanAmmo, _, TIMER_REPEAT);
 
@@ -87,6 +92,9 @@ public void OnClientPutInServer(int client)
     g_iSpawnSecondaryAmmo[client] = 0;
     g_iAirJumpsUsed[client]       = 0;
     g_iPrevButtons[client]        = 0;
+    g_bOnLadder[client]          = false;
+    g_flLadderDetachUntil[client] = 0.0;
+    SetEntityGravity(client, 1.0);
 
     SDKHook(client, SDKHook_OnTakeDamage, OnClientTakeDamage);
     SDKHook(client, SDKHook_OnTakeDamagePost, OnClientTakeDamagePost);
@@ -94,13 +102,50 @@ public void OnClientPutInServer(int client)
 
 public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast)
 {
+    int userid = event.GetInt("userid");
+    int client = GetClientOfUserId(userid);
+    if (client > 0)
+    {
+        ResetPlayerLadderState(client);
+        g_iAirJumpsUsed[client] = 0;
+        g_iPrevButtons[client] = 0;
+    }
+
     if (!IsRedlineEnabled())
     {
         return;
     }
 
-    int userid = event.GetInt("userid");
     RequestFrame(Frame_SnapshotSpawnAmmo, userid);
+}
+
+public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast)
+{
+    int client = GetClientOfUserId(event.GetInt("userid"));
+    if (client > 0)
+    {
+        ResetPlayerLadderState(client);
+    }
+}
+
+public void OnClientDisconnect(int client)
+{
+    ResetPlayerLadderState(client);
+}
+
+void ResetPlayerLadderState(int client)
+{
+    if (client <= 0 || client > MaxClients)
+    {
+        return;
+    }
+
+    g_bOnLadder[client] = false;
+    g_flLadderDetachUntil[client] = 0.0;
+    if (IsClientInGame(client))
+    {
+        SetEntityGravity(client, 1.0);
+    }
 }
 
 public void Frame_SnapshotSpawnAmmo(int userid)
@@ -113,6 +158,9 @@ public void Frame_SnapshotSpawnAmmo(int userid)
 
     g_flStunImmuneUntil[client] = 0.0;
     g_iAirJumpsUsed[client]     = 0;
+    g_bOnLadder[client]         = false;
+    g_flLadderDetachUntil[client] = 0.0;
+    SetEntityGravity(client, 1.0);
 
     if (LibraryExists("redline_ze") && !RLZE_IsPlayerZombie(client))
     {
@@ -159,7 +207,36 @@ public Action Timer_RefillHumanAmmo(Handle timer)
 
 public Action OnPlayerRunCmd(int client, int &buttons)
 {
-    if (!g_cvScoutAtomizerOnly.BoolValue || !IsRedlineEnabled() || !IsClientInGame(client) || !IsPlayerAlive(client))
+    if (client <= 0 || client > MaxClients || !IsClientInGame(client))
+    {
+        return Plugin_Continue;
+    }
+
+    if (!IsPlayerAlive(client))
+    {
+        if (g_bOnLadder[client])
+        {
+            ResetPlayerLadderState(client);
+        }
+        g_iPrevButtons[client] = buttons;
+        return Plugin_Continue;
+    }
+
+    bool wasOnLadder = g_bOnLadder[client];
+    if (HandleLadderMovement(client, buttons))
+    {
+        // Ladder traversal and detach jumps never consume the Scout's air-jump allowance.
+        g_iAirJumpsUsed[client] = 0;
+        g_iPrevButtons[client] = buttons;
+        return Plugin_Continue;
+    }
+
+    if (wasOnLadder)
+    {
+        g_iAirJumpsUsed[client] = 0;
+    }
+
+    if (!g_cvScoutAtomizerOnly.BoolValue || !IsRedlineEnabled())
     {
         g_iPrevButtons[client] = buttons;
         return Plugin_Continue;
@@ -172,7 +249,7 @@ public Action OnPlayerRunCmd(int client, int &buttons)
     }
 
     bool onGround = (GetEntityFlags(client) & FL_ONGROUND) != 0;
-    if (onGround)
+    if (onGround || g_bOnLadder[client])
     {
         g_iAirJumpsUsed[client] = 0;
         g_iPrevButtons[client]  = buttons;
@@ -202,6 +279,171 @@ public Action OnPlayerRunCmd(int client, int &buttons)
 
     g_iPrevButtons[client] = buttons;
     return result;
+}
+
+bool HandleLadderMovement(int client, int buttons)
+{
+    if (!g_cvLadders.BoolValue || !IsRedlineEnabled())
+    {
+        if (g_bOnLadder[client])
+        {
+            g_bOnLadder[client] = false;
+            SetEntityGravity(client, 1.0);
+        }
+        return false;
+    }
+
+    float now = GetGameTime();
+    if (now < g_flLadderDetachUntil[client])
+    {
+        return false;
+    }
+
+    float ladderNormal[VEC3_LEN];
+    bool touchingLadder = IsPlayerTouchingLadder(client, ladderNormal);
+    if (!touchingLadder)
+    {
+        if (g_bOnLadder[client])
+        {
+            g_bOnLadder[client] = false;
+            SetEntityGravity(client, 1.0);
+        }
+        return false;
+    }
+
+    g_bOnLadder[client] = true;
+    SetEntityGravity(client, 0.001);
+
+    float eyeAngles[VEC3_LEN];
+    float forward[VEC3_LEN];
+    GetClientEyeAngles(client, eyeAngles);
+    GetAngleVectors(eyeAngles, forward, NULL_VECTOR, NULL_VECTOR);
+
+    float velocity[VEC3_LEN];
+    GetEntPropVector(client, Prop_Data, "m_vecVelocity", velocity);
+
+    if ((buttons & IN_JUMP) != 0)
+    {
+        ladderNormal[AXIS_Z] = 0.0;
+        float normalLength = SquareRoot(
+            ladderNormal[AXIS_X] * ladderNormal[AXIS_X]
+            + ladderNormal[AXIS_Y] * ladderNormal[AXIS_Y]
+        );
+
+        if (normalLength < 0.01)
+        {
+            ladderNormal[AXIS_X] = -forward[AXIS_X];
+            ladderNormal[AXIS_Y] = -forward[AXIS_Y];
+            normalLength = SquareRoot(
+                ladderNormal[AXIS_X] * ladderNormal[AXIS_X]
+                + ladderNormal[AXIS_Y] * ladderNormal[AXIS_Y]
+            );
+        }
+
+        if (normalLength < 0.01)
+        {
+            ladderNormal[AXIS_X] = 1.0;
+            ladderNormal[AXIS_Y] = 0.0;
+            normalLength = 1.0;
+        }
+
+        ladderNormal[AXIS_X] /= normalLength;
+        ladderNormal[AXIS_Y] /= normalLength;
+
+        velocity[AXIS_X] = ladderNormal[AXIS_X] * 210.0;
+        velocity[AXIS_Y] = ladderNormal[AXIS_Y] * 210.0;
+        velocity[AXIS_Z] = 240.0;
+
+        TeleportEntity(client, NULL_VECTOR, NULL_VECTOR, velocity);
+        g_bOnLadder[client] = false;
+        SetEntityGravity(client, 1.0);
+        g_flLadderDetachUntil[client] = now + 0.28;
+        return true;
+    }
+
+    float climbSpeed = 0.0;
+    bool moveForward = (buttons & IN_FORWARD) != 0;
+    bool moveBack = (buttons & IN_BACK) != 0;
+    if (moveForward && !moveBack)
+    {
+        climbSpeed = 220.0;
+    }
+    else if (moveBack && !moveForward)
+    {
+        climbSpeed = -220.0;
+    }
+
+    if (eyeAngles[AXIS_X] > 35.0)
+    {
+        climbSpeed *= -1.0;
+    }
+
+    if ((buttons & (IN_MOVELEFT | IN_MOVERIGHT)) == 0)
+    {
+        velocity[AXIS_X] *= 0.20;
+        velocity[AXIS_Y] *= 0.20;
+    }
+
+    velocity[AXIS_Z] = climbSpeed;
+    TeleportEntity(client, NULL_VECTOR, NULL_VECTOR, velocity);
+    return true;
+}
+
+bool IsPlayerTouchingLadder(int client, float ladderNormal[VEC3_LEN])
+{
+    float start[VEC3_LEN];
+    float end[VEC3_LEN];
+    float eyeAngles[VEC3_LEN];
+    float forward[VEC3_LEN];
+    float hullMins[VEC3_LEN] = { -4.0, -4.0, -4.0 };
+    float hullMaxs[VEC3_LEN] = {  4.0,  4.0,  4.0 };
+
+    GetClientAbsOrigin(client, start);
+    start[AXIS_Z] += 36.0;
+    GetClientEyeAngles(client, eyeAngles);
+    GetAngleVectors(eyeAngles, forward, NULL_VECTOR, NULL_VECTOR);
+
+    for (int axis = AXIS_X; axis <= AXIS_Z; axis++)
+    {
+        end[axis] = start[axis] + (forward[axis] * 6.0);
+    }
+
+    Handle trace = TR_TraceHullFilterEx(
+        start,
+        end,
+        hullMins,
+        hullMaxs,
+        CONTENTS_LADDER,
+        TraceFilter_WorldOnly,
+        client
+    );
+
+    bool hit = TR_DidHit(trace);
+    if (hit)
+    {
+        TR_GetPlaneNormal(trace, ladderNormal);
+    }
+    delete trace;
+    return hit;
+}
+
+public bool TraceFilter_WorldOnly(int entity, int contentsMask, any data)
+{
+    if (entity == 0)
+    {
+        return true;
+    }
+
+    // CS:S func_ladder brush entities are not world entity 0; include only those
+    // ladder volumes while excluding players and unrelated moving entities.
+    if (entity > MaxClients && IsValidEntity(entity))
+    {
+        char classname[BUF_SMALL];
+        GetEntityClassname(entity, classname, sizeof(classname));
+        return StrEqual(classname, "func_ladder", false);
+    }
+
+    return false;
 }
 
 public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, float &damage, int &damagetype, int &weapon, float damageForce[VEC3_LEN], float damagePosition[VEC3_LEN], int damagecustom)
