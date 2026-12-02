@@ -193,7 +193,6 @@ void LoadCurrentMapProfile()
 
     char mapName[BUF_MED];
     GetCurrentMap(mapName, sizeof(mapName));
-    GetMapDisplayName(mapName, mapName, sizeof(mapName));
     StrToLowerInPlace(mapName);
 
     char cfgPath[PLATFORM_MAX_PATH];
@@ -832,6 +831,11 @@ int FindAimedButton(int client, const char[] classname)
 
     while ((ent = FindEntityByClassname(ent, classname)) != -1)
     {
+        if (IsIgnoredAdminButton(ent))
+        {
+            continue;
+        }
+
         if (HasEntProp(ent, Prop_Data, "m_bLocked") && GetEntProp(ent, Prop_Data, "m_bLocked") != 0)
         {
             continue;
@@ -1214,9 +1218,14 @@ void SetupMapButtons(const char[] classname)
     int ent = -1;
     while ((ent = FindEntityByClassname(ent, classname)) != -1)
     {
+        if (IsIgnoredAdminButton(ent))
+        {
+            continue;
+        }
+
         HookSingleEntityOutput(ent, "OnPressed", OnMapButtonPressed);
 
-        if (!g_cvGlowEntities.BoolValue || IsIgnoredAdminButton(ent))
+        if (!g_cvGlowEntities.BoolValue)
         {
             continue;
         }
@@ -1332,7 +1341,7 @@ public void OnBossCounterOutValue(const char[] output, int caller, int activator
     }
 
     int offs = FindDataMapInfo(caller, "m_OutValue");
-    if (offs > 0)
+    if (offs >= 0)
     {
         int val = RoundToNearest(GetEntDataFloat(caller, offs));
         if (val >= 0)
