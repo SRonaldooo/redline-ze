@@ -37,11 +37,13 @@ jobs:
           SM_INCLUDE_PATH="${GITHUB_WORKSPACE}/sm_compiler/addons/sourcemod/scripting/include" \
           ./build.sh
 
-      - name: Package plugin binaries
+      - name: Package plugins and map profiles
         run: |
           mkdir -p package/addons/sourcemod/plugins
+          mkdir -p package/addons/sourcemod/configs/redline_ze/maps
           cp addons/sourcemod/plugins/*.smx package/addons/sourcemod/plugins/
-          (cd package && zip -r ../redline-ze-plugins.zip addons)
+          cp addons/sourcemod/configs/redline_ze/maps/*.cfg package/addons/sourcemod/configs/redline_ze/maps/
+          (cd package && zip -r ../redline-ze-plugins.zip addons/sourcemod/plugins addons/sourcemod/configs/redline_ze/maps)
 
       - name: Upload compiled plugin package
         uses: actions/upload-artifact@v4
