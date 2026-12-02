@@ -15,13 +15,14 @@
 #define SF_BUTTON_USE_ACTIVATES    1024
 
 #define FLASHLIGHT_CLICK_SND       "items/flashlight1.wav"
+#define DUMMY_BOSS_HP_THRESHOLD    500000
 
 public Plugin myinfo =
 {
     name        = "[Redline ZE] Map Bridge, Stage Timers & Entity Glows",
     author      = RLZE_AUTHOR,
-    description = "Unlocks Survivor E/+use switches, F-key !fl flashlight, solo stage-win fallback, HUD timers, and 3D glows.",
-    version     = "1.1.3",
+    description = "Map-Profile loader, Survivor E/+use switches, F-key !fl flashlight, stage auto-win, HUD timers & 3D glows.",
+    version     = "1.2.0",
     url         = "https://github.com/SRonaldooo/redline-ze"
 };
 
@@ -44,6 +45,18 @@ Regex  g_hTimeRegex;
 Regex  g_hStageWinRegex;
 Handle g_hHudTimerSync;
 Handle g_hStageWinTimer;
+
+// Per-Map Profile State
+ArrayList g_hProfileIgnoreButtons;
+ArrayList g_hProfileBossCounters;
+ArrayList g_hProfileBossBreakables;
+ArrayList g_hProfileCvarNames;
+ArrayList g_hProfileCvarValues;
+ArrayList g_hRestorableCvarNames;
+ArrayList g_hRestorableCvarOldVals;
+bool      g_bProfileHumanOnlyButtons = true;
+int       g_iProfileStageAutoWin     = -1;
+int       g_iActiveBossCounterHp     = 0;
 
 HudCountdown g_Timers[MAX_HUD_TIMERS];
 float        g_flLastButtonAnnounce[MAX_EDICT_LIMIT];
@@ -68,13 +81,21 @@ public void OnPluginStart()
     g_cvAllowPointServerCmd = CreateConVar("sm_rlze_allow_point_servercmd", "1", "Set sv_allow_point_servercommand to 'always' on active ZE maps, restoring 'official' otherwise.", _, true, 0.0, true, 1.0);
     g_cvFlashlight          = CreateConVar("sm_rlze_flashlight", "1", "Enable F-key (+inspect) and !fl personal dynamic flashlight.", _, true, 0.0, true, 1.0);
     g_cvFlashlightRange     = CreateConVar("sm_rlze_flashlight_range", "950.0", "Maximum reach of the personal flashlight beam in Hammer units.", _, true, 250.0, true, 2000.0);
-    g_cvStageAutoWin        = CreateConVar("sm_rlze_stage_autowin", "1", "Award fallback BLU win 5.5s after 'STAGE BEATEN' if the round has not ended yet.", _, true, 0.0, true, 1.0);
+    g_cvStageAutoWin        = CreateConVar("sm_rlze_stage_autowin", "1", "Award fallback BLU win 6.5s after 'STAGE BEATEN' if the round has not ended yet.", _, true, 0.0, true, 1.0);
 
     AutoExecConfig(true, "redline_ze_mapbridge");
 
     g_hTimeRegex     = new Regex("\\b(\\d+)\\s*(?:seconds?|secs?|sec|s)\\b", PCRE_CASELESS);
     g_hStageWinRegex = new Regex("\\b(?:stage|level|act|map)\\s*\\d*\\s*(?:beaten|completed?|cleared|won)\\b", PCRE_CASELESS);
     g_hHudTimerSync  = CreateHudSynchronizer();
+
+    g_hProfileIgnoreButtons  = new ArrayList(ByteCountToCells(BUF_MED));
+    g_hProfileBossCounters   = new ArrayList(ByteCountToCells(BUF_MED));
+    g_hProfileBossBreakables = new ArrayList(ByteCountToCells(BUF_MED));
+    g_hProfileCvarNames      = new ArrayList(ByteCountToCells(BUF_MED));
+    g_hProfileCvarValues     = new ArrayList(ByteCountToCells(BUF_MED));
+    g_hRestorableCvarNames   = new ArrayList(ByteCountToCells(BUF_MED));
+    g_hRestorableCvarOldVals = new ArrayList(ByteCountToCells(BUF_MED));
 
     for (int i = 0; i < MAX_EDICT_LIMIT; i++)
     {
@@ -90,6 +111,7 @@ public void OnPluginStart()
     RegServerCmd("roundtime_new", ServerCmd_RoundTimeNew);
     RegConsoleCmd("sm_fl", Command_ToggleFlashlight, "Toggle personal ZE flashlight.");
     RegConsoleCmd("sm_flashlight", Command_ToggleFlashlight, "Toggle personal ZE flashlight.");
+    RegAdminCmd("sm_rlze_reloadprofile", Command_ReloadProfile, ADMFLAG_CONFIG, "Reload the current map's Redline ZE Map Profile.");
 
     AddCommandListener(Command_InterceptSay, "say");
     AddCommandListener(Command_VoiceMenuUse, "voicemenu");
@@ -101,6 +123,8 @@ public void OnPluginStart()
     HookEvent("player_spawn", Event_PlayerSpawn);
     HookEvent("player_death", Event_PlayerDeath);
 
+    LoadCurrentMapProfile();
+
     CreateTimer(1.0, Timer_TickHudCountdowns, _, TIMER_REPEAT);
     CreateTimer(0.2, Timer_SetupMapEntities, _, TIMER_FLAG_NO_MAPCHANGE);
 }
@@ -108,6 +132,7 @@ public void OnPluginStart()
 public void OnPluginEnd()
 {
     CancelStageWinTimer();
+    RestoreOverriddenConVars();
     CleanupButtonSprites();
     CleanupAllFlashlights();
 }
@@ -125,6 +150,260 @@ bool IsClientZombieSafe(int client)
     }
     return (TF2_GetClientTeam(client) == TFTeam_Red);
 }
+
+bool IsStageAutoWinEnabled()
+{
+    if (g_iProfileStageAutoWin == 0)
+    {
+        return false;
+    }
+    if (g_iProfileStageAutoWin == 1)
+    {
+        return true;
+    }
+    return g_cvStageAutoWin.BoolValue;
+}
+
+// ========================================================================
+// Data-Driven Map Profile Loader (configs/redline_ze/maps/<map>.cfg)
+// ========================================================================
+
+void ResetMapProfileDefaults()
+{
+    g_hProfileIgnoreButtons.Clear();
+    g_hProfileBossCounters.Clear();
+    g_hProfileBossBreakables.Clear();
+    g_hProfileCvarNames.Clear();
+    g_hProfileCvarValues.Clear();
+
+    g_bProfileHumanOnlyButtons = true;
+    g_iProfileStageAutoWin     = -1;
+    g_iActiveBossCounterHp     = 0;
+
+    // Built-in sensible admin/stage switch defaults
+    g_hProfileIgnoreButtons.PushString("s1_button");
+    g_hProfileIgnoreButtons.PushString("s2_button");
+    g_hProfileIgnoreButtons.PushString("level1_button");
+    g_hProfileIgnoreButtons.PushString("level2_button");
+}
+
+void LoadCurrentMapProfile()
+{
+    ResetMapProfileDefaults();
+
+    char mapName[BUF_MED];
+    GetCurrentMap(mapName, sizeof(mapName));
+    GetMapDisplayName(mapName, mapName, sizeof(mapName));
+    StrToLowerInPlace(mapName);
+
+    char cfgPath[PLATFORM_MAX_PATH];
+    BuildPath(Path_SM, cfgPath, sizeof(cfgPath), "configs/redline_ze/maps/%s.cfg", mapName);
+
+    if (!FileExists(cfgPath))
+    {
+        return;
+    }
+
+    KeyValues kv = new KeyValues("MapProfile");
+    if (!kv.ImportFromFile(cfgPath))
+    {
+        LogError("[Redline ZE] Failed to parse MapProfile KeyValues: %s", cfgPath);
+        delete kv;
+        return;
+    }
+
+    char csvBuf[BUF_TEXT];
+
+    kv.GetString("ignore_buttons", csvBuf, sizeof(csvBuf), "");
+    if (csvBuf[AXIS_X] != '\0')
+    {
+        AppendCsvIntoLowerList(csvBuf, g_hProfileIgnoreButtons);
+    }
+
+    kv.GetString("boss_counters", csvBuf, sizeof(csvBuf), "");
+    if (csvBuf[AXIS_X] != '\0')
+    {
+        AppendCsvIntoLowerList(csvBuf, g_hProfileBossCounters);
+    }
+
+    kv.GetString("boss_breakables", csvBuf, sizeof(csvBuf), "");
+    if (csvBuf[AXIS_X] != '\0')
+    {
+        AppendCsvIntoLowerList(csvBuf, g_hProfileBossBreakables);
+    }
+
+    g_bProfileHumanOnlyButtons = (kv.GetNum("human_only_buttons", 1) != 0);
+    g_iProfileStageAutoWin     = kv.GetNum("stage_autowin", -1);
+
+    if (kv.JumpToKey("convars", false))
+    {
+        if (kv.GotoFirstSubKey(false))
+        {
+            do
+            {
+                char cvarName[BUF_MED];
+                char cvarVal[BUF_MED];
+                kv.GetSectionName(cvarName, sizeof(cvarName));
+                kv.GetString(NULL_STRING, cvarVal, sizeof(cvarVal), "");
+                if (cvarName[AXIS_X] != '\0')
+                {
+                    g_hProfileCvarNames.PushString(cvarName);
+                    g_hProfileCvarValues.PushString(cvarVal);
+                }
+            }
+            while (kv.GotoNextKey(false));
+            kv.GoBack();
+        }
+        kv.GoBack();
+    }
+
+    delete kv;
+    LogMessage("[Redline ZE] Loaded MapProfile for '%s' (%d ConVar overrides).", mapName, g_hProfileCvarNames.Length);
+}
+
+void ApplyProfileConVars()
+{
+    RestoreOverriddenConVars();
+
+    if (!IsRedlineEnabled())
+    {
+        return;
+    }
+
+    int count = g_hProfileCvarNames.Length;
+    for (int i = 0; i < count; i++)
+    {
+        char cvarName[BUF_MED];
+        char newVal[BUF_MED];
+        char oldVal[BUF_MED];
+        g_hProfileCvarNames.GetString(i, cvarName, sizeof(cvarName));
+        g_hProfileCvarValues.GetString(i, newVal, sizeof(newVal));
+
+        ConVar cv = FindConVar(cvarName);
+        if (cv == null)
+        {
+            LogError("[Redline ZE] MapProfile ConVar '%s' not found.", cvarName);
+            continue;
+        }
+
+        cv.GetString(oldVal, sizeof(oldVal));
+        g_hRestorableCvarNames.PushString(cvarName);
+        g_hRestorableCvarOldVals.PushString(oldVal);
+        cv.SetString(newVal);
+    }
+}
+
+void RestoreOverriddenConVars()
+{
+    int count = g_hRestorableCvarNames.Length;
+    for (int i = 0; i < count; i++)
+    {
+        char cvarName[BUF_MED];
+        char oldVal[BUF_MED];
+        g_hRestorableCvarNames.GetString(i, cvarName, sizeof(cvarName));
+        g_hRestorableCvarOldVals.GetString(i, oldVal, sizeof(oldVal));
+
+        ConVar cv = FindConVar(cvarName);
+        if (cv != null)
+        {
+            cv.SetString(oldVal);
+        }
+    }
+
+    g_hRestorableCvarNames.Clear();
+    g_hRestorableCvarOldVals.Clear();
+}
+
+void AppendCsvIntoLowerList(const char[] csv, ArrayList list)
+{
+    int  cursor = 0;
+    char token[BUF_MED];
+
+    while (csv[cursor] != '\0')
+    {
+        int splitIdx = SplitString(csv[cursor], ",", token, sizeof(token));
+        if (splitIdx == -1)
+        {
+            strcopy(token, sizeof(token), csv[cursor]);
+            PushUniqueLower(token, list);
+            break;
+        }
+        cursor += splitIdx;
+        PushUniqueLower(token, list);
+    }
+}
+
+void PushUniqueLower(char[] token, ArrayList list)
+{
+    TrimString(token);
+    if (token[AXIS_X] == '\0')
+    {
+        return;
+    }
+    StrToLowerInPlace(token);
+    if (list.FindString(token) == -1)
+    {
+        list.PushString(token);
+    }
+}
+
+void StrToLowerInPlace(char[] str)
+{
+    int len = strlen(str);
+    for (int i = 0; i < len; i++)
+    {
+        str[i] = CharToLower(str[i]);
+    }
+}
+
+bool IsEntityNameInProfileList(int ent, ArrayList list)
+{
+    if (list.Length == 0)
+    {
+        return false;
+    }
+
+    char name[BUF_MED];
+    GetEntPropString(ent, Prop_Data, "m_iName", name, sizeof(name));
+    if (name[AXIS_X] == '\0')
+    {
+        return false;
+    }
+
+    StrToLowerInPlace(name);
+    return (list.FindString(name) != -1);
+}
+
+bool IsIgnoredAdminButton(int ent)
+{
+    char name[BUF_MED];
+    GetEntPropString(ent, Prop_Data, "m_iName", name, sizeof(name));
+    if (name[AXIS_X] == '\0')
+    {
+        return false;
+    }
+
+    StrToLowerInPlace(name);
+    if (StrContains(name, "admin", false) != -1)
+    {
+        return true;
+    }
+
+    return (g_hProfileIgnoreButtons.FindString(name) != -1);
+}
+
+public Action Command_ReloadProfile(int client, int args)
+{
+    LoadCurrentMapProfile();
+    ApplyProfileConVars();
+    CreateTimer(0.1, Timer_SetupMapEntities, _, TIMER_FLAG_NO_MAPCHANGE);
+    ReplyToCommand(client, "[Redline ZE] Reloaded MapProfile and refreshed map entities.");
+    return Plugin_Handled;
+}
+
+// ========================================================================
+// Map & Player Lifecycle
+// ========================================================================
 
 public void OnConfigsExecuted()
 {
@@ -146,6 +425,7 @@ public void OnConfigsExecuted()
         {
             cvServerCmd.SetString("always");
         }
+        ApplyProfileConVars();
     }
     else if (cvServerCmd != null && g_cvAllowPointServerCmd.BoolValue)
     {
@@ -158,6 +438,7 @@ public void OnMapStart()
     PrecacheModel("materials/sprites/glow01.vmt", true);
     PrecacheSound(FLASHLIGHT_CLICK_SND, true);
 
+    LoadCurrentMapProfile();
     ClearAllHudTimers();
     g_szLastMapSay[AXIS_X] = '\0';
     g_flLastMapSayTime     = 0.0;
@@ -174,6 +455,7 @@ public void OnMapStart()
 public void OnMapEnd()
 {
     CancelStageWinTimer();
+    RestoreOverriddenConVars();
     CleanupAllFlashlights();
 }
 
@@ -189,6 +471,7 @@ public void OnClientDisconnect(int client)
 public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
 {
     CancelStageWinTimer();
+    g_iActiveBossCounterHp = 0;
 
     if (!IsRedlineEnabled())
     {
@@ -450,7 +733,7 @@ void CleanupAllFlashlights()
 }
 
 // ========================================================================
-// TF2 'E' Key ("MEDIC!" voicemenu 0 0) & +use Survivor Button Activator
+// TF2 'E' Key ("MEDIC!" voicemenu 0 0) & +use Button Activator
 // ========================================================================
 
 public Action Command_VoiceMenuUse(int client, const char[] command, int argc)
@@ -507,7 +790,7 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse)
 
 bool TryPressLookedAtButton(int client)
 {
-    if (IsClientZombieSafe(client))
+    if (g_bProfileHumanOnlyButtons && IsClientZombieSafe(client))
     {
         return false;
     }
@@ -678,11 +961,10 @@ public Action Command_InterceptSay(int client, const char[] command, int argc)
 
     PrintToChatAll("\x07FF3B3B[Map] \x07FFD700%s", rawText);
 
-    // Fallback stage-win check (advances stage cleanly in solo runs or if a zombie escapes the nuke)
-    if (g_cvStageAutoWin.BoolValue && g_hStageWinRegex != null && g_hStageWinRegex.Match(rawText) > 0)
+    if (IsStageAutoWinEnabled() && g_hStageWinRegex != null && g_hStageWinRegex.Match(rawText) > 0)
     {
         CancelStageWinTimer();
-        g_hStageWinTimer = CreateTimer(5.5, Timer_ForceStageBlueWin);
+        g_hStageWinTimer = CreateTimer(6.5, Timer_ForceStageBlueWin);
     }
 
     if (g_cvHudTimers.BoolValue && g_hTimeRegex != null && g_hTimeRegex.Match(rawText) > 0)
@@ -767,6 +1049,13 @@ void CleanMapBannerText(char[] buffer, int maxlen)
 
 void ExtractTimerLabel(const char[] fullText, const char[] secStr, char[] outLabel, int maxLen)
 {
+    // Normalize bare countdowns (e.g. "30 seconds" -> "15 seconds" -> "5 seconds") into one updating slot
+    if (StrContains(fullText, secStr, false) == 0)
+    {
+        strcopy(outLabel, maxLen, "Hold / Gate");
+        return;
+    }
+
     char needle[BUF_SMALL];
 
     Format(needle, sizeof(needle), " in %s", secStr);
@@ -890,7 +1179,7 @@ void ClearAllHudTimers()
 }
 
 // ========================================================================
-// Glowing Green Button Orbs (env_sprite) & True Shootable Breakables
+// Glowing Green Button Orbs, Breakables & Boss math_counter Hooks
 // ========================================================================
 
 public Action Timer_SetupMapEntities(Handle timer)
@@ -915,6 +1204,8 @@ public Action Timer_SetupMapEntities(Handle timer)
     SetupMapBreakables("func_physbox");
     SetupMapBreakables("func_physbox_multiplayer");
 
+    SetupBossMathCounters();
+
     return Plugin_Stop;
 }
 
@@ -925,14 +1216,7 @@ void SetupMapButtons(const char[] classname)
     {
         HookSingleEntityOutput(ent, "OnPressed", OnMapButtonPressed);
 
-        if (!g_cvGlowEntities.BoolValue)
-        {
-            continue;
-        }
-
-        char targetName[BUF_MED];
-        GetEntPropString(ent, Prop_Data, "m_iName", targetName, sizeof(targetName));
-        if (StrEqual(targetName, "s1_button", false) || StrEqual(targetName, "s2_button", false))
+        if (!g_cvGlowEntities.BoolValue || IsIgnoredAdminButton(ent))
         {
             continue;
         }
@@ -1017,6 +1301,47 @@ void SetupMapBreakables(const char[] classname)
     }
 }
 
+void SetupBossMathCounters()
+{
+    int ent = -1;
+    while ((ent = FindEntityByClassname(ent, "math_counter")) != -1)
+    {
+        char name[BUF_MED];
+        GetEntPropString(ent, Prop_Data, "m_iName", name, sizeof(name));
+        if (name[AXIS_X] == '\0')
+        {
+            continue;
+        }
+
+        StrToLowerInPlace(name);
+        bool matchesProfile = (g_hProfileBossCounters.FindString(name) != -1);
+        bool matchesGeneric = (StrContains(name, "boss", false) != -1 && StrContains(name, "hp", false) != -1);
+
+        if (matchesProfile || matchesGeneric)
+        {
+            HookSingleEntityOutput(ent, "OutValue", OnBossCounterOutValue);
+        }
+    }
+}
+
+public void OnBossCounterOutValue(const char[] output, int caller, int activator, float delay)
+{
+    if (caller <= 0 || !IsValidEntity(caller))
+    {
+        return;
+    }
+
+    int offs = FindDataMapInfo(caller, "m_OutValue");
+    if (offs > 0)
+    {
+        int val = RoundToNearest(GetEntDataFloat(caller, offs));
+        if (val >= 0)
+        {
+            g_iActiveBossCounterHp = val;
+        }
+    }
+}
+
 bool IsBrushVisiblyRendered(int ent)
 {
     if (HasEntProp(ent, Prop_Send, "m_fEffects"))
@@ -1058,7 +1383,7 @@ public void OnMapButtonPressed(const char[] output, int caller, int activator, f
         g_bButtonPressedOnce[caller] = true;
     }
 
-    if (g_cvGlowEntities.BoolValue)
+    if (g_cvGlowEntities.BoolValue && !IsIgnoredAdminButton(caller))
     {
         if (IsBrushVisiblyRendered(caller))
         {
@@ -1112,8 +1437,19 @@ public void OnBreakableDamagedPost(int victim, int attacker, int inflictor, floa
     }
 
     int hp = GetEntProp(victim, Prop_Data, "m_iHealth");
-    if (hp > 0)
+    if (hp <= 0)
     {
-        PrintHintText(attacker, "Objective / Barricade HP: %d", hp);
+        return;
     }
+
+    if (hp >= DUMMY_BOSS_HP_THRESHOLD || IsEntityNameInProfileList(victim, g_hProfileBossBreakables))
+    {
+        if (g_iActiveBossCounterHp > 0)
+        {
+            PrintHintText(attacker, "Boss HP: %d", g_iActiveBossCounterHp);
+        }
+        return;
+    }
+
+    PrintHintText(attacker, "Objective / Barricade HP: %d", hp);
 }
