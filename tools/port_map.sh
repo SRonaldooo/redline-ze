@@ -1,26 +1,50 @@
 #!/usr/bin/env bash
-# tools/port_map.sh - One-command CS:S -> TF2 Porter + FastDL .bz2 Deployer
+# tools/port_map.sh - One-command CS:S Map Downloader + TF2 Porter + FastDL Deployer
 set -euo pipefail
 
 # ==============================================================================
 # LIVE UBUNTU VPS PATHS
 # ==============================================================================
 CSS_VPK="$HOME/css_assets/cstrike/cstrike_pak_dir.vpk"
+RAW_MAPS_DIR="$HOME/raw_css_maps"
 TF2_DIR="$HOME/tf2server/tf"
 FASTDL_MAPS_DIR="/var/www/html/tf/maps"
 # ==============================================================================
 
 if [ "$#" -lt 1 ]; then
-    echo "Usage: bash tools/port_map.sh <path/to/ze_mapname.bsp> [--no-fall-dmg]"
+    echo "Usage:"
+    echo "  bash tools/port_map.sh <ze_mapname>            # Auto-downloads from CS:S mirrors & ports"
+    echo "  bash tools/port_map.sh <path/to/ze_map.bsp>    # Ports an existing local .bsp"
+    echo "Optional flags after map: --scale 0.75 --no-fall-dmg"
     exit 1
 fi
 
-INPUT_BSP="$1"
+ARG_MAP="$1"
 shift
 
-if [ ! -f "$INPUT_BSP" ]; then
-    echo "[!] Input map not found: $INPUT_BSP"
-    exit 1
+mkdir -p "$RAW_MAPS_DIR"
+
+# Accept either a local file path OR a bare CS:S map name (auto-downloads .bsp.bz2!)
+if [ -f "$ARG_MAP" ]; then
+    INPUT_BSP="$ARG_MAP"
+else
+    CLEAN_NAME="$(basename "$ARG_MAP")"
+    CLEAN_NAME="${CLEAN_NAME%.bz2}"
+    CLEAN_NAME="${CLEAN_NAME%.bsp}"
+    INPUT_BSP="$RAW_MAPS_DIR/${CLEAN_NAME}.bsp"
+
+    if [ ! -f "$INPUT_BSP" ]; then
+        BZ2_TMP="$RAW_MAPS_DIR/${CLEAN_NAME}.bsp.bz2"
+        echo "[*] Downloading ${CLEAN_NAME}.bsp.bz2 from CS:S FastDL mirrors..."
+        if ! curl -fL "https://main.fastdl.me/maps/${CLEAN_NAME}.bsp.bz2" -o "$BZ2_TMP" && \
+           ! curl -fL "http://fastdl.unloze.com/css_ze/maps/${CLEAN_NAME}.bsp.bz2" -o "$BZ2_TMP"; then
+            rm -f "$BZ2_TMP"
+            echo "[!] Could not find '${CLEAN_NAME}.bsp.bz2' on public mirrors. Check exact CS:S map name!"
+            exit 1
+        fi
+        echo "[*] Extracting ${CLEAN_NAME}.bsp..."
+        bunzip2 -f "$BZ2_TMP"
+    fi
 fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -46,7 +70,6 @@ if [ ! -d "$TF2_DIR/maps" ]; then
     exit 1
 fi
 
-# Match whichever config folder structure exists in your redline-ze repo
 if [ -d "$REPO_ROOT/configs/redline_ze/maps" ]; then
     REPO_CFG_DIR="$REPO_ROOT/configs/redline_ze/maps"
 else
@@ -58,7 +81,7 @@ OUT_BSP="$TF2_DIR/maps/${OUT_NAME}.bsp"
 
 mkdir -p "$REPO_CFG_DIR" "$SERVER_CFG_DIR"
 
-# 3. Run the binary porter + generate MapProfile .cfg into repo
+# 3. Run binary porter + generate MapProfile .cfg
 "$VENV_DIR/bin/python" "$REPO_ROOT/tools/css2tf2_porter.py" "$INPUT_BSP" \
     -o "$OUT_BSP" \
     --css-assets "$CSS_VPK" \
@@ -83,4 +106,4 @@ else
 fi
 
 echo ""
-echo "[DONE] Test in TF2 server console with: sm_map ${OUT_NAME}"
+echo "[DONE] Load in TF2 server console with: sm_map ${OUT_NAME}"
