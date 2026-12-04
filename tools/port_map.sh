@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tools/port_map.sh - One-command CS:S Map Downloader + TF2 Porter + FastDL Deployer
+# tools/port_map.sh - CS:S Map Downloader + TF2 Porter + FastDL + Mapcycle Registrar
 set -euo pipefail
 
 # ==============================================================================
@@ -13,18 +13,43 @@ FASTDL_MAPS_DIR="/var/www/html/tf/maps"
 
 if [ "$#" -lt 1 ]; then
     echo "Usage:"
-    echo "  bash tools/port_map.sh <ze_mapname>            # Auto-downloads from CS:S mirrors & ports"
+    echo "  bash tools/port_map.sh <ze_mapname>            # Auto-downloads, ports, FastDLs, & registers mapcycle"
     echo "  bash tools/port_map.sh <path/to/ze_map.bsp>    # Ports an existing local .bsp"
-    echo "Optional flags after map: --scale 0.75 --no-fall-dmg"
+    echo ""
+    echo "Optional flags after map name:"
+    echo "  --scale 0.75       Player hull/model scale (default: 0.75, 0 to disable)"
+    echo "  --no-fall-dmg      Disable fall damage map-wide"
+    echo "  --no-mapcycle      Do not add map to mapcycle.txt / nominations"
+    echo "  --force-mapcycle   Add to mapcycle.txt even if Tier 2 Materia items detected"
     exit 1
 fi
 
 ARG_MAP="$1"
 shift
 
+MODE_MAPCYCLE="auto"
+PORTER_ARGS=()
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --no-mapcycle)
+            MODE_MAPCYCLE="skip"
+            shift
+            ;;
+        --force-mapcycle)
+            MODE_MAPCYCLE="force"
+            shift
+            ;;
+        *)
+            PORTER_ARGS+=("$1")
+            shift
+            ;;
+    esac
+done
+
 mkdir -p "$RAW_MAPS_DIR"
 
-# Accept either a local file path OR a bare CS:S map name (auto-downloads .bsp.bz2!)
+# Accept either a local file path OR a bare CS:S map name (auto-downloads .bsp.bz2)
 if [ -f "$ARG_MAP" ]; then
     INPUT_BSP="$ARG_MAP"
 else
@@ -47,7 +72,7 @@ else
     fi
 fi
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE}")/.." && pwd)"
 VENV_DIR="$REPO_ROOT/.venv"
 RAW_NAME="$(basename "$INPUT_BSP" .bsp)"
 OUT_NAME="${RAW_NAME}_tf2"
@@ -78,6 +103,7 @@ fi
 
 SERVER_CFG_DIR="$TF2_DIR/addons/sourcemod/configs/redline_ze/maps"
 OUT_BSP="$TF2_DIR/maps/${OUT_NAME}.bsp"
+OUT_CFG="$REPO_CFG_DIR/${OUT_NAME}.cfg"
 
 mkdir -p "$REPO_CFG_DIR" "$SERVER_CFG_DIR"
 
@@ -86,10 +112,10 @@ mkdir -p "$REPO_CFG_DIR" "$SERVER_CFG_DIR"
     -o "$OUT_BSP" \
     --css-assets "$CSS_VPK" \
     --cfg-out "$REPO_CFG_DIR" \
-    "$@"
+    "${PORTER_ARGS[@]}"
 
 # 4. Copy generated .cfg to live TF2 server
-cp -f "$REPO_CFG_DIR/${OUT_NAME}.cfg" "$SERVER_CFG_DIR/${OUT_NAME}.cfg"
+cp -f "$OUT_CFG" "$SERVER_CFG_DIR/${OUT_NAME}.cfg"
 echo "[+] Installed live MapProfile -> $SERVER_CFG_DIR/${OUT_NAME}.cfg"
 
 # 5. Compress .bsp.bz2 for Nginx FastDL
@@ -103,6 +129,48 @@ if [ -d "$FASTDL_MAPS_DIR" ]; then
     echo "[+] FastDL ready -> $FASTDL_MAPS_DIR/${OUT_NAME}.bsp.bz2"
 else
     echo "[!] Skipped FastDL .bz2 (FASTDL_MAPS_DIR '$FASTDL_MAPS_DIR' not found)"
+fi
+
+# 6. Auto-register in mapcycle.txt & nominations maplists (idempotent, CRLF-safe)
+register_in_list() {
+    local list_file="$1"
+    mkdir -p "$(dirname "$list_file")"
+    touch "$list_file"
+    sed -i 's/\r$//' "$list_file"
+    if grep -qxF "$OUT_NAME" "$list_file"; then
+        echo "    [=] Already in $(basename "$list_file"): $OUT_NAME"
+    else
+        # Ensure file ends with a newline before appending
+        if [ -s "$list_file" ] && [ "$(tail -c 1 "$list_file" | wc -l)" -eq 0 ]; then
+            echo "" >> "$list_file"
+        fi
+        echo "$OUT_NAME" >> "$list_file"
+        echo "    [+] Added to $list_file: $OUT_NAME"
+    fi
+}
+
+IS_TIER2=0
+if grep -q "Classification: Tier 2" "$OUT_CFG" 2>/dev/null; then
+    IS_TIER2=1
+fi
+
+if [ "$MODE_MAPCYCLE" = "skip" ]; then
+    echo "[*] Skipped mapcycle registration (--no-mapcycle)."
+elif [ "$IS_TIER2" -eq 1 ] && [ "$MODE_MAPCYCLE" != "force" ]; then
+    echo "[!] Tier 2 (Materia) map detected — skipped public mapcycle/nominations."
+    echo "    (Test privately with 'sm_map $OUT_NAME', or pass --force-mapcycle to add anyway.)"
+else
+    echo "[*] Registering ${OUT_NAME} in TF2 & SourceMod map lists..."
+    register_in_list "$TF2_DIR/cfg/mapcycle.txt"
+    register_in_list "$TF2_DIR/cfg/maplist.txt"
+
+    # Sync legacy root files or custom adminmenu list only if your server uses them
+    if [ -f "$TF2_DIR/mapcycle.txt" ]; then
+        register_in_list "$TF2_DIR/mapcycle.txt"
+    fi
+    if [ -f "$TF2_DIR/addons/sourcemod/configs/adminmenu_maplist.ini" ]; then
+        register_in_list "$TF2_DIR/addons/sourcemod/configs/adminmenu_maplist.ini"
+    fi
 fi
 
 echo ""
