@@ -1,15 +1,24 @@
-# Compiled SourcePawn plugins
-addons/sourcemod/plugins/*.smx
-addons/sourcemod/scripting/compiled/
+# Source Engine binary maps, FastDL archives, and VPK depots (too large for GitHub)
+*.bsp
+*.bz2
+*.vpk
+*.ztmp
+*.nav
 
-# CI/compiler output
-build/
-package/
-sm_compiler/
-sm.tar.gz
-redline-ze-plugins.zip
+# Local Python virtual environment & cache
+.venv/
+venv/
+__pycache__/
+*.py[cod]
 
-# Editor and OS files
+# Local raw map staging folder
+raw_css_maps/
+css_assets/
+
+# OS & Editor junk
 .DS_Store
 Thumbs.db
+*.swp
+*~
 .vscode/
+.idea/
