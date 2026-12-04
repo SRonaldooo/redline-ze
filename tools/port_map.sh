@@ -3,11 +3,11 @@
 set -euo pipefail
 
 # ==============================================================================
-# EDIT THESE 3 VPS PATHS ONLY IF YOUR SERVER FOLDERS ARE NAMED DIFFERENTLY
+# LIVE UBUNTU VPS PATHS
 # ==============================================================================
 CSS_VPK="$HOME/css_assets/cstrike/cstrike_pak_dir.vpk"
 TF2_DIR="$HOME/tf2server/tf"
-FASTDL_MAPS_DIR="/var/www/fastdl/tf/maps"
+FASTDL_MAPS_DIR="/var/www/html/tf/maps"
 # ==============================================================================
 
 if [ "$#" -lt 1 ]; then
@@ -23,7 +23,7 @@ if [ ! -f "$INPUT_BSP" ]; then
     exit 1
 fi
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE}")/.." && pwd)"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VENV_DIR="$REPO_ROOT/.venv"
 RAW_NAME="$(basename "$INPUT_BSP" .bsp)"
 OUT_NAME="${RAW_NAME}_tf2"
@@ -38,18 +38,21 @@ fi
 # 2. Verify CS:S VPK & TF2 server paths exist
 if [ ! -f "$CSS_VPK" ]; then
     echo "[!] CS:S VPK not found at: $CSS_VPK"
-    echo "    Run this once first:"
-    echo "    steamcmd +force_install_dir \"$HOME/css_assets\" +login anonymous +app_update 232330 validate +quit"
     exit 1
 fi
 
 if [ ! -d "$TF2_DIR/maps" ]; then
     echo "[!] TF2 maps folder not found at: $TF2_DIR/maps"
-    echo "    Edit TF2_DIR at the top of tools/port_map.sh to match your srcds tf/ path."
     exit 1
 fi
 
-REPO_CFG_DIR="$REPO_ROOT/addons/sourcemod/configs/redline_ze/maps"
+# Match whichever config folder structure exists in your redline-ze repo
+if [ -d "$REPO_ROOT/configs/redline_ze/maps" ]; then
+    REPO_CFG_DIR="$REPO_ROOT/configs/redline_ze/maps"
+else
+    REPO_CFG_DIR="$REPO_ROOT/addons/sourcemod/configs/redline_ze/maps"
+fi
+
 SERVER_CFG_DIR="$TF2_DIR/addons/sourcemod/configs/redline_ze/maps"
 OUT_BSP="$TF2_DIR/maps/${OUT_NAME}.bsp"
 
@@ -66,15 +69,17 @@ mkdir -p "$REPO_CFG_DIR" "$SERVER_CFG_DIR"
 cp -f "$REPO_CFG_DIR/${OUT_NAME}.cfg" "$SERVER_CFG_DIR/${OUT_NAME}.cfg"
 echo "[+] Installed live MapProfile -> $SERVER_CFG_DIR/${OUT_NAME}.cfg"
 
-# 5. Compress .bsp.bz2 for Nginx FastDL (if FastDL folder exists)
+# 5. Compress .bsp.bz2 for Nginx FastDL
 if [ -d "$FASTDL_MAPS_DIR" ]; then
     echo "[*] Compressing ${OUT_NAME}.bsp.bz2 for Nginx FastDL..."
     bzip2 -k9f "$OUT_BSP"
-    mv -f "${OUT_BSP}.bz2" "$FASTDL_MAPS_DIR/${OUT_NAME}.bsp.bz2"
+    if [ "${OUT_BSP}.bz2" != "$FASTDL_MAPS_DIR/${OUT_NAME}.bsp.bz2" ]; then
+        mv -f "${OUT_BSP}.bz2" "$FASTDL_MAPS_DIR/${OUT_NAME}.bsp.bz2"
+    fi
     chmod 644 "$FASTDL_MAPS_DIR/${OUT_NAME}.bsp.bz2"
     echo "[+] FastDL ready -> $FASTDL_MAPS_DIR/${OUT_NAME}.bsp.bz2"
 else
-    echo "[!] Skipped FastDL .bz2 (FASTDL_MAPS_DIR '$FASTDL_MAPS_DIR' not found; update path in tools/port_map.sh)"
+    echo "[!] Skipped FastDL .bz2 (FASTDL_MAPS_DIR '$FASTDL_MAPS_DIR' not found)"
 fi
 
 echo ""
