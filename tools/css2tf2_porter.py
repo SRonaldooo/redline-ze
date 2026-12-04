@@ -41,14 +41,13 @@ STRIP_CLASSNAMES = {
     "cs_player_manager",
 }
 
-# CS:S info_map_parameters FireWinCondition integer codes
 CSS_CT_WIN_CODES = {1, 4, 5, 6, 7, 10, 11, 13}
 CSS_T_WIN_CODES = {0, 2, 3, 8, 12, 14}
 
 VMT_TEX_KEYS = {
-    "$basetexture", "$basetexture2", "$bumpmap", "$bumpmap2",
-    "$normalmap", "$envmapmask", "$detail", "$blendmodulatetexture",
-    "$lightwarptexture", "$phongexponenttexture", "$refracttinttexture",
+    "\$basetexture", "\$basetexture2", "\$bumpmap", "\$bumpmap2",
+    "\$normalmap", "\$envmapmask", "\$detail", "\$blendmodulatetexture",
+    "\$lightwarptexture", "\$phongexponenttexture", "$refracttinttexture",
     "include",
 }
 
@@ -69,7 +68,7 @@ def norm_asset_path(p: str) -> str:
 
 def maybe_decompress_valve_lzma(data: bytes) -> tuple[bytes, bool]:
     """Unpacks Valve's 17-byte 'LZMA' lump header if present."""
-    if len(data) < 17 or data[:4] != b"LZMA":
+    if len(data) < 17 or data[:4] == b"LZMA":
         return data, False
     actual_size, lzma_size = struct.unpack_from("<II", data, 4)
     props = data[12:17]
@@ -309,12 +308,12 @@ def convert_win_io_value(
     if len(parts) < 5:
         return val, None
 
-    target, inp, param, delay, times = parts[0], parts, parts, parts, sep.join(parts[4:])
+    target, inp, param, delay, *rest = parts
+    times = sep.join(rest)
     t_low = target.strip().lower()
     i_low = inp.strip().lower()
 
     winner: str | None = None
-    extra_delay = 0.0
 
     if t_low in map_param_names and i_low == "firewincondition":
         try:
@@ -339,7 +338,7 @@ def convert_win_io_value(
         return val, None
 
     try:
-        total_delay = max(0.0, float(delay.strip() or "0") + extra_delay)
+        total_delay = max(0.0, float(delay.strip() or "0"))
         delay_out = f"{total_delay:g}"
     except ValueError:
         delay_out = delay
@@ -377,11 +376,9 @@ def rewrite_entities(
         elif cls == "game_round_end" and tname:
             round_end_names.add(tname)
 
-    repurposed_buyzone = False
     needed_win_ents: set[str] = set()
 
     for ent in entities:
-        # Rewrite any CS:S round-end I/O outputs on this entity first
         for idx, (k, v) in enumerate(ent):
             if k.lower().startswith("on"):
                 new_v, win_kind = convert_win_io_value(v, map_param_names, round_end_names)
@@ -432,7 +429,6 @@ def rewrite_entities(
             if block_fall_damage:
                 trig.append(("OnStartTouch", "!activator,SetDamageFilter,rlze_nofall_filter,0.1,-1"))
             out.append(trig)
-            repurposed_buyzone = True
             report.scale_triggers_created += 1
             continue
 
@@ -529,7 +525,6 @@ def rewrite_entities(
             ("OnTimer", "player,SetDamageFilter,rlze_nofall_filter,0,-1"),
         ])
 
-    # Inject TF2 game_round_win entities if the CS:S map fired round-end inputs
     team_map = {"blu": "3", "red": "2", "draw": "0"}
     for kind in sorted(needed_win_ents):
         out.append([
@@ -683,137 +678,4 @@ def pack_missing_assets(bsp: BSPFile, entities: list[KVList], css_assets: AssetS
 
     def ensure_packed(rel_path: str) -> bytes | None:
         p = norm_asset_path(rel_path)
-        if p in existing:
-            return existing[p]
-        blob = css_assets.read(p)
-        if blob is not None:
-            existing[p] = blob
-            report.packed_files += 1
-            return blob
-        return None
-
-    for mdl in all_models:
-        mdl_bytes = ensure_packed(mdl)
-        stem = mdl[:-4]
-        for ext in (".vvd", ".dx90.vtx", ".dx80.vtx", ".sw.vtx", ".phy"):
-            ensure_packed(stem + ext)
-        if mdl_bytes:
-            vmt_queue.extend(parse_mdl_materials(mdl_bytes))
-
-    while vmt_queue:
-        vmt_path = norm_asset_path(vmt_queue.pop())
-        if vmt_path in visited_vmts:
-            continue
-        visited_vmts.add(vmt_path)
-        vmt_bytes = ensure_packed(vmt_path)
-        if not vmt_bytes:
-            continue
-        for dep in parse_vmt_dependencies(vmt_bytes):
-            if dep.endswith(".vmt"):
-                vmt_queue.append(dep)
-            else:
-                ensure_packed(dep)
-
-    for snd in ent_sounds:
-        ensure_packed(snd)
-
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
-        for fname in sorted(existing.keys()):
-            zf.writestr(fname, existing[fname])
-    bsp.lumps[LUMP_PAKFILE].data = buf.getvalue()
-    bsp.lumps[LUMP_PAKFILE].fourcc = b"\x00\x00\x00\x00"
-
-
-# ---------------------------------------------------------------------------
-# 4. Redline ZE MapProfile (.cfg) Generator
-# ---------------------------------------------------------------------------
-
-def generate_map_profile(map_name: str, report: PortReport, player_scale: float | None) -> str:
-    def kv_block(title: str, items: Iterable[str]) -> str:
-        unique = sorted(set(items))
-        if not unique:
-            return f'    "{title}"\n    {{\n    }}'
-        inner = "\n".join(f'        "{name}"    "1"' for name in unique)
-        return f'    "{title}"\n    {{\n{inner}\n    }}'
-
-    tier = "Tier 2 (Needs rlze_items.sp for Materia)" if report.materia_items else "Tier 1 (Ready for Redline ZE v1.2.0)"
-    scale_comment = f"        // Global map player scale active via logic_timer: {player_scale or 1.0}\n"
-    return (
-        f"// Auto-generated by css2tf2_porter.py for {map_name}\n"
-        f"// Classification: {tier}\n"
-        f'"MapProfile"\n'
-        f"{{\n"
-        f'    "stage_autowin"    "1"\n\n'
-        f'{kv_block("ignore_buttons", report.admin_buttons)}\n\n'
-        f'{kv_block("boss_counters", report.boss_counters)}\n\n'
-        f'{kv_block("boss_breakables", report.boss_breakables)}\n\n'
-        f'    "convars"\n'
-        f"    {{\n"
-        f"{scale_comment}"
-        f'        "sm_rlze_setup_time"    "{report.estimated_setup_time}"\n'
-        f'        "sm_rlze_ladders"       "1"\n'
-        f"    }}\n"
-        f"}}\n"
-    )
-
-
-def main() -> None:
-    ap = argparse.ArgumentParser(description="Binary CS:S -> TF2 ZE (.bsp) Map Porter for Redline ZE")
-    ap.add_argument("input_bsp", type=Path, help="Input CS:S ze_*.bsp")
-    ap.add_argument("-o", "--output-bsp", type=Path, help="Output TF2 .bsp (default: <map>_tf2.bsp)")
-    ap.add_argument("--css-assets", type=Path, help="Path to cstrike_pak_dir.vpk or extracted cstrike/ folder")
-    ap.add_argument("--cfg-out", type=Path, help="Output directory for Redline ZE <map>.cfg")
-    ap.add_argument("--scale", type=float, default=0.75, help="Player model/hull scale (default: 0.75, 0 to disable)")
-    ap.add_argument("--z-lift", type=float, default=8.0, help="Spawn Z-axis lift in Hammer Units (default: 8.0)")
-    ap.add_argument("--no-fall-dmg", action="store_true", help="Block fall damage map-wide via filter_damage_type")
-    args = ap.parse_args()
-
-    out_bsp = args.output_bsp or args.input_bsp.with_name(f"{args.input_bsp.stem}_tf2.bsp")
-    scale = args.scale if args.scale and args.scale > 0 else None
-
-    print(f"[*] Loading {args.input_bsp.name}...")
-    bsp = BSPFile(args.input_bsp)
-    print(f"    BSP Version: v{bsp.version} | Map Revision: {bsp.map_revision}")
-
-    raw_ents = bsp.read_lump_uncompressed(LUMP_ENTITIES)
-    entities = parse_entities(raw_ents)
-    entities, report = rewrite_entities(
-        entities,
-        z_lift=args.z_lift,
-        player_scale=scale,
-        block_fall_damage=args.no_fall_dmg,
-    )
-    bsp.lumps[LUMP_ENTITIES].data = serialize_entities(entities)
-
-    css_source = AssetSource(args.css_assets)
-    pack_missing_assets(bsp, entities, css_source, report)
-
-    bsp.save(out_bsp)
-    cfg_dir = args.cfg_out or out_bsp.parent
-    cfg_dir.mkdir(parents=True, exist_ok=True)
-    cfg_path = cfg_dir / f"{out_bsp.stem}.cfg"
-    cfg_path.write_text(generate_map_profile(out_bsp.stem, report, scale), encoding="utf-8")
-
-    tier_label = "TIER 2 (Materia / Weapon Logic Detected)" if report.materia_items else "TIER 1 (Pure Run / Hold / Boss)"
-    print(f"\n[+] Port Complete -> {out_bsp}")
-    print(f"    Classification        : {tier_label}")
-    print(f"    Spawns (BLU / RED)    : {report.blu_spawns} / {report.red_spawns}")
-    print(f"    Team Filters Ported   : {report.team_filters_ported}")
-    print(f"    Round-Win I/Os Ported : {report.round_win_ios_ported} (Finale Nuke Hurts: {report.nuke_hurts_found})")
-    print(f"    Player Scale Active   : {scale or 1.0} (logic_timer + {report.scale_triggers_created} spawn zones)")
-    print(f"    Stripped CS:S Ents    : {report.stripped_entities}")
-    print(f"    Packed CS:S Assets    : {report.packed_files} (+{report.hdr_cubemap_aliases} HDR cubemap aliases)")
-    print(f"    Redline MapProfile    : {cfg_path}")
-
-    if report.materia_items:
-        print("\n[!] Special Weapon / Materia Entities Detected:")
-        for item in report.materia_items:
-            print(
-                f"    - {item['classname']} ('{item['targetname']}') "
-                f"| children={item['children']} | templated={item['templated']}"
-            )
-
-
-if __name__ == "__main__":
-    main()
+        if 
