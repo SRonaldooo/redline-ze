@@ -36,9 +36,14 @@ STRIP_CLASSNAMES = {
     "info_hostage_spawn",
     "game_player_equip",
     "info_map_parameters",
+    "game_round_end",
     "cs_team_manager",
     "cs_player_manager",
 }
+
+# CS:S info_map_parameters FireWinCondition integer codes
+CSS_CT_WIN_CODES = {1, 4, 5, 6, 7, 10, 11, 13}
+CSS_T_WIN_CODES = {0, 2, 3, 8, 12, 14}
 
 VMT_TEX_KEYS = {
     "$basetexture", "$basetexture2", "$bumpmap", "$bumpmap2",
@@ -147,7 +152,6 @@ class BSPFile:
                 continue
             rel_start = fileofs - old_base
             if flags & 1:
-                # Compressed gamelump span runs until next child's fileofs (or end of Lump 35)
                 next_ofs = len(raw) + old_base
                 for _, _, n_ofs, _ in entries[i + 1 :]:
                     if n_ofs > fileofs:
@@ -269,6 +273,8 @@ class PortReport:
     blu_spawns: int = 0
     red_spawns: int = 0
     team_filters_ported: int = 0
+    round_win_ios_ported: int = 0
+    nuke_hurts_found: int = 0
     stripped_entities: int = 0
     scale_triggers_created: int = 0
     materia_items: list[dict[str, str]] = field(default_factory=list)
@@ -292,10 +298,60 @@ def lift_origin(origin_str: str, z_lift: float) -> str:
     return origin_str
 
 
+def convert_win_io_value(
+    val: str,
+    map_param_names: set[str],
+    round_end_names: set[str],
+) -> tuple[str, str | None]:
+    """Rewrites CS:S FireWinCondition / game_round_end outputs to TF2 game_round_win."""
+    sep = "\x1b" if "\x1b" in val else ","
+    parts = val.split(sep)
+    if len(parts) < 5:
+        return val, None
+
+    target, inp, param, delay, times = parts[0], parts, parts, parts, sep.join(parts[4:])
+    t_low = target.strip().lower()
+    i_low = inp.strip().lower()
+
+    winner: str | None = None
+    extra_delay = 0.0
+
+    if t_low in map_param_names and i_low == "firewincondition":
+        try:
+            code = int(param.strip())
+        except ValueError:
+            code = -1
+        if code in CSS_CT_WIN_CODES:
+            winner = "blu"
+        elif code in CSS_T_WIN_CODES:
+            winner = "red"
+        else:
+            winner = "draw"
+    elif t_low in round_end_names:
+        if i_low == "endround_counterterroristswin":
+            winner = "blu"
+        elif i_low == "endround_terroristswin":
+            winner = "red"
+        elif i_low == "endround_draw":
+            winner = "draw"
+
+    if not winner:
+        return val, None
+
+    try:
+        total_delay = max(0.0, float(delay.strip() or "0") + extra_delay)
+        delay_out = f"{total_delay:g}"
+    except ValueError:
+        delay_out = delay
+
+    new_target = f"rlze_win_{winner}"
+    return sep.join([new_target, "RoundWin", "", delay_out, times]), winner
+
+
 def rewrite_entities(
     entities: list[KVList],
     z_lift: float = 8.0,
-    player_scale: float | None = 0.8,
+    player_scale: float | None = 0.75,
     block_fall_damage: bool = False,
 ) -> tuple[list[KVList], PortReport]:
     report = PortReport()
@@ -303,8 +359,12 @@ def rewrite_entities(
 
     parented_to: dict[str, list[str]] = {}
     templated_names: set[str] = set()
+    map_param_names: set[str] = {"info_map_parameters"}
+    round_end_names: set[str] = {"game_round_end"}
+
     for ent in entities:
         cls = get_kv(ent, "classname").lower()
+        tname = get_kv(ent, "targetname").lower()
         p = get_kv(ent, "parentname")
         if p:
             parented_to.setdefault(p.lower(), []).append(cls)
@@ -312,10 +372,24 @@ def rewrite_entities(
             for k, v in ent:
                 if k.lower().startswith("template") and v:
                     templated_names.add(v.lower())
+        elif cls == "info_map_parameters" and tname:
+            map_param_names.add(tname)
+        elif cls == "game_round_end" and tname:
+            round_end_names.add(tname)
 
     repurposed_buyzone = False
+    needed_win_ents: set[str] = set()
 
     for ent in entities:
+        # Rewrite any CS:S round-end I/O outputs on this entity first
+        for idx, (k, v) in enumerate(ent):
+            if k.lower().startswith("on"):
+                new_v, win_kind = convert_win_io_value(v, map_param_names, round_end_names)
+                if win_kind:
+                    ent[idx] = (k, new_v)
+                    needed_win_ents.add(win_kind)
+                    report.round_win_ios_ported += 1
+
         cls = get_kv(ent, "classname").lower()
         tname = get_kv(ent, "targetname")
 
@@ -344,7 +418,7 @@ def rewrite_entities(
             out.append(ent)
             continue
 
-        # 3. Repurpose spawn func_buyzone (*N brush model) -> SetModelScale trigger
+        # 3. Repurpose spawn func_buyzone (*N brush model) -> single-float SetModelScale trigger
         if cls == "func_buyzone" and player_scale and get_kv(ent, "model").startswith("*"):
             bmodel = get_kv(ent, "model")
             trig: KVList = [
@@ -353,7 +427,7 @@ def rewrite_entities(
                 ("StartDisabled", "0"),
                 ("spawnflags", "1"),
                 ("wait", "1"),
-                ("OnStartTouch", f"!activator,SetModelScale,{player_scale} 0.0,0.1,-1"),
+                ("OnStartTouch", f"!activator,SetModelScale,{player_scale:g},0.1,-1"),
             ]
             if block_fall_damage:
                 trig.append(("OnStartTouch", "!activator,SetDamageFilter,rlze_nofall_filter,0.1,-1"))
@@ -382,7 +456,16 @@ def rewrite_entities(
             report.stripped_entities += 1
             continue
 
-        # 6. Scan Redline ZE MapProfile heuristics
+        # 6. Count finale Nuke trigger_hurts (high damage, disabled at start)
+        if cls == "trigger_hurt":
+            try:
+                dmg = float(get_kv(ent, "damage", "0"))
+            except ValueError:
+                dmg = 0.0
+            if dmg >= 5000 and get_kv(ent, "StartDisabled", "0") == "1":
+                report.nuke_hurts_found += 1
+
+        # 7. Scan Redline ZE MapProfile heuristics
         if cls in ("func_button", "func_rot_button") and tname:
             if re.search(r"(admin|stage|level|extreme|zm_mode|nuke|killall)", tname, re.I):
                 report.admin_buttons.append(tname)
@@ -414,12 +497,47 @@ def rewrite_entities(
 
         out.append(ent)
 
-    if block_fall_damage and repurposed_buyzone:
+    # Inject global point-entity player scaler (works even with 0 func_buyzones & after teleports)
+    if player_scale:
+        out.append([
+            ("classname", "logic_auto"),
+            ("spawnflags", "1"),
+            ("OnMapSpawn", f"player,SetModelScale,{player_scale:g},0.5,-1"),
+        ])
+        out.append([
+            ("classname", "logic_timer"),
+            ("targetname", "rlze_scale_timer"),
+            ("UseRandomTime", "0"),
+            ("RefireTime", "3"),
+            ("StartDisabled", "0"),
+            ("OnTimer", f"player,SetModelScale,{player_scale:g},0,-1"),
+        ])
+
+    if block_fall_damage:
         out.append([
             ("classname", "filter_damage_type"),
             ("targetname", "rlze_nofall_filter"),
             ("damagetype", "32"),
             ("Negated", "1"),
+        ])
+        out.append([
+            ("classname", "logic_timer"),
+            ("targetname", "rlze_nofall_timer"),
+            ("UseRandomTime", "0"),
+            ("RefireTime", "3"),
+            ("StartDisabled", "0"),
+            ("OnTimer", "player,SetDamageFilter,rlze_nofall_filter,0,-1"),
+        ])
+
+    # Inject TF2 game_round_win entities if the CS:S map fired round-end inputs
+    team_map = {"blu": "3", "red": "2", "draw": "0"}
+    for kind in sorted(needed_win_ents):
+        out.append([
+            ("classname", "game_round_win"),
+            ("targetname", f"rlze_win_{kind}"),
+            ("TeamNum", team_map[kind]),
+            ("force_map_reset", "1"),
+            ("switch_teams", "0"),
         ])
 
     return out, report
@@ -551,7 +669,6 @@ def pack_missing_assets(bsp: BSPFile, entities: list[KVList], css_assets: AssetS
                 if not info.is_dir():
                     existing[norm_asset_path(info.filename)] = zf.read(info.filename)
 
-    # Alias LDR cubemaps -> .hdr.vtf so TF2 HDR clients never get purple reflections
     for p, data in list(existing.items()):
         if p.startswith("materials/maps/") and p.endswith(".vtf") and not p.endswith(".hdr.vtf"):
             hdr_p = p[:-4] + ".hdr.vtf"
@@ -621,7 +738,7 @@ def generate_map_profile(map_name: str, report: PortReport, player_scale: float 
         return f'    "{title}"\n    {{\n{inner}\n    }}'
 
     tier = "Tier 2 (Needs rlze_items.sp for Materia)" if report.materia_items else "Tier 1 (Ready for Redline ZE v1.2.0)"
-    scale_comment = f"        // Spawn player scale injected: {player_scale or 1.0}\n"
+    scale_comment = f"        // Global map player scale active via logic_timer: {player_scale or 1.0}\n"
     return (
         f"// Auto-generated by css2tf2_porter.py for {map_name}\n"
         f"// Classification: {tier}\n"
@@ -647,9 +764,9 @@ def main() -> None:
     ap.add_argument("-o", "--output-bsp", type=Path, help="Output TF2 .bsp (default: <map>_tf2.bsp)")
     ap.add_argument("--css-assets", type=Path, help="Path to cstrike_pak_dir.vpk or extracted cstrike/ folder")
     ap.add_argument("--cfg-out", type=Path, help="Output directory for Redline ZE <map>.cfg")
-    ap.add_argument("--scale", type=float, default=0.8, help="Spawn SetModelScale via buyzone trigger (0 to disable)")
+    ap.add_argument("--scale", type=float, default=0.75, help="Player model/hull scale (default: 0.75, 0 to disable)")
     ap.add_argument("--z-lift", type=float, default=8.0, help="Spawn Z-axis lift in Hammer Units (default: 8.0)")
-    ap.add_argument("--no-fall-dmg", action="store_true", help="Inject fall-damage Negated filter on spawn trigger")
+    ap.add_argument("--no-fall-dmg", action="store_true", help="Block fall damage map-wide via filter_damage_type")
     args = ap.parse_args()
 
     out_bsp = args.output_bsp or args.input_bsp.with_name(f"{args.input_bsp.stem}_tf2.bsp")
@@ -683,7 +800,8 @@ def main() -> None:
     print(f"    Classification        : {tier_label}")
     print(f"    Spawns (BLU / RED)    : {report.blu_spawns} / {report.red_spawns}")
     print(f"    Team Filters Ported   : {report.team_filters_ported}")
-    print(f"    Spawn Scale Triggers  : {report.scale_triggers_created}")
+    print(f"    Round-Win I/Os Ported : {report.round_win_ios_ported} (Finale Nuke Hurts: {report.nuke_hurts_found})")
+    print(f"    Player Scale Active   : {scale or 1.0} (logic_timer + {report.scale_triggers_created} spawn zones)")
     print(f"    Stripped CS:S Ents    : {report.stripped_entities}")
     print(f"    Packed CS:S Assets    : {report.packed_files} (+{report.hdr_cubemap_aliases} HDR cubemap aliases)")
     print(f"    Redline MapProfile    : {cfg_path}")
