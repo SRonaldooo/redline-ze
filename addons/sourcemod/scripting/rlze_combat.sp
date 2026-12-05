@@ -13,7 +13,7 @@ public Plugin myinfo =
     name        = "[Redline ZE] Combat, Knockback & Movement Physics",
     author      = RLZE_AUTHOR,
     description = "Redline ZE knockback scaling, Scout Atomizer jump cap, CS:S ladder movement, stun immunity, blast nerf, and infinite ammo.",
-    version     = "1.2.0",
+    version     = "1.3.0",
     url         = "https://github.com/SRonaldooo/redline-ze"
 };
 
@@ -23,12 +23,15 @@ ConVar g_cvKbSentryMult;
 ConVar g_cvKbMaxHoriz;
 ConVar g_cvKbUpwardLift;
 ConVar g_cvBlastJumpScale;
-ConVar g_cvStunCooldown;
 ConVar g_cvInfiniteAmmo;
 ConVar g_cvScoutAtomizerOnly;
 ConVar g_cvLadders;
+ConVar g_cvLadderSpeed;
+ConVar g_cvLadderStrafe;
+ConVar g_cvSniperClimb;
+ConVar g_cvAirblastCooldown;
+ConVar g_cvFallDamageScale;
 
-float g_flStunImmuneUntil[MAXPLAYERS + 1];
 float g_flPreDamageVel[MAXPLAYERS + 1][VEC3_LEN];
 int   g_iSpawnPrimaryAmmo[MAXPLAYERS + 1];
 int   g_iSpawnSecondaryAmmo[MAXPLAYERS + 1];
@@ -36,19 +39,26 @@ int   g_iAirJumpsUsed[MAXPLAYERS + 1];
 int   g_iPrevButtons[MAXPLAYERS + 1];
 bool  g_bOnLadder[MAXPLAYERS + 1];
 float g_flLadderDetachUntil[MAXPLAYERS + 1];
+float g_flNextSyringeStun[MAXPLAYERS + 1];
+float g_flNextAirblast[MAXPLAYERS + 1];
+float g_flNextAirblastHint[MAXPLAYERS + 1];
 
 public void OnPluginStart()
 {
-    g_cvKbScale           = CreateConVar("sm_rlze_kb_scale", "3.6", "Base Zombie knockback multiplier per damage point.", _, true, 0.1, true, 20.0);
+    g_cvKbScale           = CreateConVar("sm_rlze_kb_scale", "6.5", "Base Zombie knockback multiplier per damage point.", _, true, 0.1, true, 20.0);
     g_cvKbHeavyMult       = CreateConVar("sm_rlze_kb_heavy_mult", "0.50", "Knockback multiplier on Zombie Heavy (0.50 = 50% resist).", _, true, 0.1, true, 2.0);
     g_cvKbSentryMult      = CreateConVar("sm_rlze_kb_sentry_mult", "0.35", "Knockback multiplier for Sentry Guns to prevent sky-launches.", _, true, 0.05, true, 2.0);
-    g_cvKbMaxHoriz        = CreateConVar("sm_rlze_kb_max_speed", "520.0", "Maximum horizontal knockback speed on Zombies.", _, true, 150.0, true, 1200.0);
-    g_cvKbUpwardLift      = CreateConVar("sm_rlze_kb_upward_lift", "95.0", "Small upward lift when knocking back grounded Zombies.", _, true, 0.0, true, 350.0);
+    g_cvKbMaxHoriz        = CreateConVar("sm_rlze_kb_max_speed", "780.0", "Maximum horizontal knockback speed on Zombies.", _, true, 150.0, true, 1200.0);
+    g_cvKbUpwardLift      = CreateConVar("sm_rlze_kb_upward_lift", "165.0", "Small upward lift when knocking back grounded Zombies.", _, true, 0.0, true, 350.0);
     g_cvBlastJumpScale    = CreateConVar("sm_rlze_blastjump_scale", "0.55", "Multiplier applied to Survivor rocket/sticky jump impulse.", _, true, 0.1, true, 1.0);
-    g_cvStunCooldown      = CreateConVar("sm_rlze_stun_grace", "3.5", "Seconds of stun immunity after a Zombie is slow-stunned.", _, true, 0.5, true, 15.0);
     g_cvInfiniteAmmo      = CreateConVar("sm_rlze_infinite_ammo", "1", "Refill Survivor primary and secondary reserve ammo.", _, true, 0.0, true, 1.0);
     g_cvScoutAtomizerOnly = CreateConVar("sm_rlze_scout_atomizer_jump", "1", "Restrict Scout air-jump unless The Atomizer is equipped.", _, true, 0.0, true, 1.0);
     g_cvLadders           = CreateConVar("sm_rlze_ladders", "1", "Enable CS:S func_ladder climbing movement.", _, true, 0.0, true, 1.0);
+    g_cvLadderSpeed       = CreateConVar("sm_rlze_ladder_speed", "310.0", "Vertical movement speed on CS:S func_ladders.", _, true, 100.0, true, 600.0);
+    g_cvLadderStrafe      = CreateConVar("sm_rlze_ladder_strafe", "190.0", "Horizontal movement speed while strafing on ladders.", _, true, 0.0, true, 400.0);
+    g_cvSniperClimb       = CreateConVar("sm_rlze_sniper_climb", "1", "Allow Human Snipers to wall-climb with melee swings.", _, true, 0.0, true, 1.0);
+    g_cvAirblastCooldown  = CreateConVar("sm_rlze_airblast_cooldown", "3.5", "Minimum time between Human Pyro airblasts.", _, true, 0.5, true, 15.0);
+    g_cvFallDamageScale   = CreateConVar("sm_rlze_falldamage_scale", "0.25", "Fall damage multiplier for Human Survivors (Zombies take none).", _, true, 0.0, true, 1.0);
 
     AutoExecConfig(true, "redline_ze_combat");
 
@@ -87,13 +97,15 @@ public void OnConfigsExecuted()
 
 public void OnClientPutInServer(int client)
 {
-    g_flStunImmuneUntil[client]   = 0.0;
     g_iSpawnPrimaryAmmo[client]   = 0;
     g_iSpawnSecondaryAmmo[client] = 0;
     g_iAirJumpsUsed[client]       = 0;
     g_iPrevButtons[client]        = 0;
     g_bOnLadder[client]          = false;
     g_flLadderDetachUntil[client] = 0.0;
+    g_flNextSyringeStun[client] = 0.0;
+    g_flNextAirblast[client] = 0.0;
+    g_flNextAirblastHint[client] = 0.0;
     SetEntityGravity(client, 1.0);
 
     SDKHook(client, SDKHook_OnTakeDamage, OnClientTakeDamage);
@@ -156,7 +168,6 @@ public void Frame_SnapshotSpawnAmmo(int userid)
         return;
     }
 
-    g_flStunImmuneUntil[client] = 0.0;
     g_iAirJumpsUsed[client]     = 0;
     g_bOnLadder[client]         = false;
     g_flLadderDetachUntil[client] = 0.0;
@@ -212,6 +223,8 @@ public Action OnPlayerRunCmd(int client, int &buttons)
         return Plugin_Continue;
     }
 
+    Action runResult = HandleAirblastCooldown(client, buttons);
+
     if (!IsPlayerAlive(client))
     {
         if (g_bOnLadder[client])
@@ -219,16 +232,15 @@ public Action OnPlayerRunCmd(int client, int &buttons)
             ResetPlayerLadderState(client);
         }
         g_iPrevButtons[client] = buttons;
-        return Plugin_Continue;
+        return runResult;
     }
 
     bool wasOnLadder = g_bOnLadder[client];
     if (HandleLadderMovement(client, buttons))
     {
-        // Ladder traversal and detach jumps never consume the Scout's air-jump allowance.
         g_iAirJumpsUsed[client] = 0;
         g_iPrevButtons[client] = buttons;
-        return Plugin_Continue;
+        return runResult;
     }
 
     if (wasOnLadder)
@@ -236,31 +248,25 @@ public Action OnPlayerRunCmd(int client, int &buttons)
         g_iAirJumpsUsed[client] = 0;
     }
 
-    if (!g_cvScoutAtomizerOnly.BoolValue || !IsRedlineEnabled())
+    if (!g_cvScoutAtomizerOnly.BoolValue || !IsRedlineEnabled()
+        || TF2_GetPlayerClass(client) != TFClass_Scout)
     {
         g_iPrevButtons[client] = buttons;
-        return Plugin_Continue;
-    }
-
-    if (TF2_GetPlayerClass(client) != TFClass_Scout)
-    {
-        g_iPrevButtons[client] = buttons;
-        return Plugin_Continue;
+        return runResult;
     }
 
     bool onGround = (GetEntityFlags(client) & FL_ONGROUND) != 0;
     if (onGround || g_bOnLadder[client])
     {
         g_iAirJumpsUsed[client] = 0;
-        g_iPrevButtons[client]  = buttons;
-        return Plugin_Continue;
+        g_iPrevButtons[client] = buttons;
+        return runResult;
     }
 
     int melee = GetPlayerWeaponSlot(client, TFWeaponSlot_Melee);
-    bool hasAtomizer = (melee != -1 && IsValidEntity(melee) && GetEntProp(melee, Prop_Send, "m_iItemDefinitionIndex") == ITEM_ATOMIZER);
-    int maxAirJumps  = hasAtomizer ? 1 : 0;
-
-    Action result = Plugin_Continue;
+    bool hasAtomizer = (melee != -1 && IsValidEntity(melee)
+        && GetEntProp(melee, Prop_Send, "m_iItemDefinitionIndex") == ITEM_ATOMIZER);
+    int maxAirJumps = hasAtomizer ? 1 : 0;
 
     if (g_iAirJumpsUsed[client] >= maxAirJumps)
     {
@@ -268,7 +274,7 @@ public Action OnPlayerRunCmd(int client, int &buttons)
         if ((buttons & IN_JUMP) != 0)
         {
             buttons &= ~IN_JUMP;
-            result = Plugin_Changed;
+            runResult = Plugin_Changed;
         }
     }
     else if ((buttons & IN_JUMP) != 0 && (g_iPrevButtons[client] & IN_JUMP) == 0)
@@ -278,7 +284,57 @@ public Action OnPlayerRunCmd(int client, int &buttons)
     }
 
     g_iPrevButtons[client] = buttons;
-    return result;
+    return runResult;
+}
+
+Action HandleAirblastCooldown(int client, int &buttons)
+{
+    if (!IsRedlineEnabled() || !LibraryExists("redline_ze") || !RLZE_IsRoundActive()
+        || !IsPlayerAlive(client) || RLZE_IsPlayerZombie(client)
+        || TF2_GetPlayerClass(client) != TFClass_Pyro || (buttons & IN_ATTACK2) == 0)
+    {
+        return Plugin_Continue;
+    }
+
+    int weapon = GetEntPropEnt(client, Prop_Send, "m_hActiveWeapon");
+    if (weapon <= MaxClients || !IsValidEntity(weapon))
+    {
+        return Plugin_Continue;
+    }
+
+    char classname[BUF_MED];
+    GetEntityClassname(weapon, classname, sizeof(classname));
+    if (StrContains(classname, "tf_weapon_flamethrower", false) != 0
+        && StrContains(classname, "tf_weapon_rocketlauncher_fireball", false) != 0)
+    {
+        return Plugin_Continue;
+    }
+
+    float now = GetGameTime();
+    float nextUse = g_flNextAirblast[client];
+    if (now < nextUse)
+    {
+        buttons &= ~IN_ATTACK2;
+        if (now >= g_flNextAirblastHint[client])
+        {
+            PrintHintText(client, "Airblast recharging: %.1f seconds", nextUse - now);
+            g_flNextAirblastHint[client] = now + 0.5;
+        }
+        return Plugin_Changed;
+    }
+
+    float cooldown = g_cvAirblastCooldown.FloatValue;
+    g_flNextAirblast[client] = now + cooldown;
+    if (HasEntProp(weapon, Prop_Send, "m_flNextSecondaryAttack"))
+    {
+        SetEntPropFloat(weapon, Prop_Send, "m_flNextSecondaryAttack", now + cooldown);
+    }
+    else if (HasEntProp(weapon, Prop_Data, "m_flNextSecondaryAttack"))
+    {
+        SetEntPropFloat(weapon, Prop_Data, "m_flNextSecondaryAttack", now + cooldown);
+    }
+
+    return Plugin_Continue;
 }
 
 bool HandleLadderMovement(int client, int buttons)
@@ -315,9 +371,14 @@ bool HandleLadderMovement(int client, int buttons)
     SetEntityGravity(client, 0.001);
 
     float eyeAngles[VEC3_LEN];
+    float flatAngles[VEC3_LEN];
     float vecForward[VEC3_LEN];
+    float vecRight[VEC3_LEN];
     GetClientEyeAngles(client, eyeAngles);
-    GetAngleVectors(eyeAngles, vecForward, NULL_VECTOR, NULL_VECTOR);
+    flatAngles[AXIS_X] = 0.0;
+    flatAngles[AXIS_Y] = eyeAngles[AXIS_Y];
+    flatAngles[AXIS_Z] = 0.0;
+    GetAngleVectors(flatAngles, vecForward, vecRight, NULL_VECTOR);
 
     float velocity[VEC3_LEN];
     GetEntPropVector(client, Prop_Data, "m_vecVelocity", velocity);
@@ -366,11 +427,11 @@ bool HandleLadderMovement(int client, int buttons)
     bool moveBack = (buttons & IN_BACK) != 0;
     if (moveForward && !moveBack)
     {
-        climbSpeed = 220.0;
+        climbSpeed = g_cvLadderSpeed.FloatValue;
     }
     else if (moveBack && !moveForward)
     {
-        climbSpeed = -220.0;
+        climbSpeed = -g_cvLadderSpeed.FloatValue;
     }
 
     if (eyeAngles[AXIS_X] > 35.0)
@@ -378,7 +439,16 @@ bool HandleLadderMovement(int client, int buttons)
         climbSpeed *= -1.0;
     }
 
-    if ((buttons & (IN_MOVELEFT | IN_MOVERIGHT)) == 0)
+    bool strafeLeft = (buttons & IN_MOVELEFT) != 0;
+    bool strafeRight = (buttons & IN_MOVERIGHT) != 0;
+    if (strafeLeft != strafeRight)
+    {
+        float strafeSpeed = g_cvLadderStrafe.FloatValue;
+        float direction = strafeRight ? 1.0 : -1.0;
+        velocity[AXIS_X] = vecRight[AXIS_X] * strafeSpeed * direction;
+        velocity[AXIS_Y] = vecRight[AXIS_Y] * strafeSpeed * direction;
+    }
+    else
     {
         velocity[AXIS_X] *= 0.20;
         velocity[AXIS_Y] *= 0.20;
@@ -464,6 +534,18 @@ public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, floa
         return Plugin_Continue;
     }
 
+    if (attacker == 0 && (damagetype & DMG_FALL) != 0)
+    {
+        if (RLZE_IsPlayerZombie(victim))
+        {
+            damage = 0.0;
+            return Plugin_Handled;
+        }
+
+        damage *= g_cvFallDamageScale.FloatValue;
+        return Plugin_Changed;
+    }
+
     if (victim == attacker && !RLZE_IsPlayerZombie(victim) && (damagetype & DMG_BLAST) != 0)
     {
         GetEntPropVector(victim, Prop_Data, "m_vecVelocity", g_flPreDamageVel[victim]);
@@ -507,7 +589,7 @@ public void OnClientTakeDamagePost(int victim, int attacker, int inflictor, floa
     }
 
     ApplyZombieKnockback(victim, attacker, inflictor, weapon, damage);
-    TryApplyWeaponStun(victim, attacker, weapon);
+    TryApplyWeaponStun(victim, attacker, weapon, inflictor);
 }
 
 void ApplyZombieKnockback(int victim, int attacker, int inflictor, int weapon, float damage)
@@ -544,6 +626,13 @@ void ApplyZombieKnockback(int victim, int attacker, int inflictor, int weapon, f
 
     float curVel[VEC3_LEN];
     GetEntPropVector(victim, Prop_Data, "m_vecVelocity", curVel);
+
+    float approachDot = curVel[AXIS_X] * dir[AXIS_X] + curVel[AXIS_Y] * dir[AXIS_Y];
+    if (approachDot < 0.0)
+    {
+        curVel[AXIS_X] -= approachDot * 0.75 * dir[AXIS_X];
+        curVel[AXIS_Y] -= approachDot * 0.75 * dir[AXIS_Y];
+    }
 
     curVel[AXIS_X] += dir[AXIS_X] * pushForce;
     curVel[AXIS_Y] += dir[AXIS_Y] * pushForce;
@@ -616,28 +705,104 @@ float GetWeaponKbMultiplier(int weapon, bool isSentry)
     return 1.0;
 }
 
-void TryApplyWeaponStun(int victim, int attacker, int weapon)
+void TryApplyWeaponStun(int victim, int attacker, int weapon, int inflictor)
 {
-    if (weapon <= MaxClients || !IsValidEntity(weapon))
+    bool syringeHit = false;
+    char classname[BUF_MED];
+
+    if (weapon > MaxClients && IsValidEntity(weapon))
+    {
+        GetEntityClassname(weapon, classname, sizeof(classname));
+        syringeHit = StrContains(classname, "tf_weapon_syringegun", false) == 0;
+    }
+
+    if (!syringeHit && inflictor > MaxClients && IsValidEntity(inflictor))
+    {
+        GetEntityClassname(inflictor, classname, sizeof(classname));
+        syringeHit = StrEqual(classname, "tf_projectile_syringe", false);
+    }
+
+    if (!syringeHit)
     {
         return;
     }
+
+    float velocity[VEC3_LEN];
+    GetEntPropVector(victim, Prop_Data, "m_vecVelocity", velocity);
+    velocity[AXIS_X] *= 0.15;
+    velocity[AXIS_Y] *= 0.15;
+    TeleportEntity(victim, NULL_VECTOR, NULL_VECTOR, velocity);
 
     float now = GetGameTime();
-    if (now < g_flStunImmuneUntil[victim])
+    if (now >= g_flNextSyringeStun[victim])
+    {
+        TF2_StunPlayer(victim, 0.35, 0.75, TF_STUNFLAG_SLOWDOWN, attacker);
+        g_flNextSyringeStun[victim] = now + 0.25;
+    }
+}
+
+
+public Action TF2_CalcIsAttackCritical(int client, int weapon, char[] weaponname, bool &result)
+{
+    if (!g_cvSniperClimb.BoolValue || !IsRedlineEnabled() || !LibraryExists("redline_ze")
+        || !IsClientInGame(client) || !IsPlayerAlive(client) || RLZE_IsPlayerZombie(client)
+        || TF2_GetClientTeam(client) != TFTeam_Blue || TF2_GetPlayerClass(client) != TFClass_Sniper
+        || weapon != GetPlayerWeaponSlot(client, TFWeaponSlot_Melee))
+    {
+        return Plugin_Continue;
+    }
+
+    float eyePos[VEC3_LEN];
+    float eyeAngles[VEC3_LEN];
+    float vecForward[VEC3_LEN];
+    float end[VEC3_LEN];
+    GetClientEyePosition(client, eyePos);
+    GetClientEyeAngles(client, eyeAngles);
+    GetAngleVectors(eyeAngles, vecForward, NULL_VECTOR, NULL_VECTOR);
+
+    for (int axis = AXIS_X; axis <= AXIS_Z; axis++)
+    {
+        end[axis] = eyePos[axis] + (vecForward[axis] * 75.0);
+    }
+
+    Handle trace = TR_TraceRayFilterEx(
+        eyePos,
+        end,
+        MASK_PLAYERSOLID_BRUSHONLY,
+        RayType_EndPoint,
+        TraceFilter_SniperClimb,
+        client
+    );
+
+    bool hit = TR_DidHit(trace);
+    delete trace;
+    if (hit)
+    {
+        RequestFrame(Frame_ApplySniperClimb, GetClientUserId(client));
+    }
+
+    return Plugin_Continue;
+}
+
+public bool TraceFilter_SniperClimb(int entity, int contentsMask, any data)
+{
+    return !(entity >= 1 && entity <= MaxClients);
+}
+
+public void Frame_ApplySniperClimb(int userid)
+{
+    int client = GetClientOfUserId(userid);
+    if (client <= 0 || !IsClientInGame(client) || !IsPlayerAlive(client)
+        || TF2_GetPlayerClass(client) != TFClass_Sniper
+        || (LibraryExists("redline_ze") && RLZE_IsPlayerZombie(client)))
     {
         return;
     }
 
-    char wepClass[BUF_MED];
-    GetEntityClassname(weapon, wepClass, sizeof(wepClass));
-
-    if (StrContains(wepClass, "tf_weapon_syringegun", false) == 0)
-    {
-        float stunDur = 0.55;
-        TF2_StunPlayer(victim, stunDur, 0.35, TF_STUNFLAG_SLOWDOWN, attacker);
-        g_flStunImmuneUntil[victim] = now + stunDur + g_cvStunCooldown.FloatValue;
-    }
+    float velocity[VEC3_LEN];
+    GetEntPropVector(client, Prop_Data, "m_vecVelocity", velocity);
+    velocity[AXIS_Z] = 480.0;
+    TeleportEntity(client, NULL_VECTOR, NULL_VECTOR, velocity);
 }
 
 float FloatMax(float a, float b)
