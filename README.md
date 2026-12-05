@@ -3,7 +3,7 @@
 [![Build & Package](https://github.com/SRonaldooo/redline-ze/actions/workflows/build.yml/badge.svg)](https://github.com/SRonaldooo/redline-ze/actions)
 [![SourceMod 1.12+](https://img.shields.io/badge/SourceMod-1.12%2B%20(64--bit)-orange)](https://www.sourcemod.net/)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Release-v1.3.1-brightgreen)](https://github.com/SRonaldooo/redline-ze/releases)
+[![Version](https://img.shields.io/badge/Release-v1.3.2-brightgreen)](https://github.com/SRonaldooo/redline-ze/releases)
 
 **Redline: Zombie Escape (`Redline ZE`)** is a modular, modern 64-bit SourceMod plugin suite for **Team Fortress 2 Zombie Escape (`ze_*`)** dedicated servers, authored by **QuickStick**.
 
@@ -24,6 +24,15 @@ Redline ZE is split into four independent plugins communicating through a lightw
 
 ---
 
+## ✨ What's New in `v1.3.2`
+
+* **Scout tuning (`rlze_combat`):** Only The Atomizer grants a mid-air jump (enforced by setting the replicated `tf_scout_air_dash_count` to `0`, so client prediction matches the server). Human Scouts run at `85%` of stock speed (`sm_rlze_scout_speed_scale`), and the upward self-push from **Force of Nature** shots fired while airborne is scaled to `55%` (`sm_rlze_fon_boost_scale`).
+* **Explosive bows (`rlze_combat`):** Human **Huntsman** and **Fortified Compound** arrows explode on impact, damaging Zombies in a radius (`sm_rlze_bow_explosion`, `_damage`, `_radius`).
+* **Sniper wall-climb is now Zombie-only (`rlze_combat`):** Zombie Snipers can melee-climb walls; Human Snipers can no longer.
+* **`!stuck` (`rlze_combat`):** Frees players trapped in props or glitched into walls by moving them to the nearest free spot, falling back to their last safe position. 8-second cooldown.
+* **Breakable highlights (`rlze_mapbridge`):** Breakable brushes and props get a yellow glow orb (boss HP dummies excluded). The personal flashlight is dimmer.
+* **Map porter fixes (`tools/`):** The porter now writes `ignore_buttons` / `boss_counters` / `boss_breakables` as the flat comma-separated strings `rlze_mapbridge` actually reads (nested blocks were silently ignored), no longer injects a repeating player-scale timer (scale comes from `sm_rlze_player_scale` in the profile, applied once per spawn), packs `./`-prefixed models and entity materials, and a new `tools/audit_missing.py` lists assets a ported map still lacks.
+
 ## ✨ What's New in `v1.3.1`
 
 * **v1.3.1 hotfix:** Corrects Spy watch detection by locating `tf_weapon_invis` in slots 0–7, lets Leader voice commands continue through to map-switch handlers during cooldown, keeps Spectators/Unassigned players out of outbreak conversion, and sends system-infected Zombies to RED spawn instead of leaving them inside BLU spawn.
@@ -37,7 +46,7 @@ The 15-player playtest overhaul focuses on more consistent infection, stronger S
 * **Lethal-Threshold Infection (`rlze_core`):** Zombie melee damage is capped by class (Scout `50`, other classes `65–85`), and only a hit that would be lethal converts a Survivor in place. Normal Zombie melee random crits are stripped; a Demoman actively charging keeps shield-charge crit behavior, capped at `95`. Uber and Bonk conditions block Zombie melee damage and infection.
 * **Zombie Loadout Exceptions (`rlze_core`):** Demomen keep their shield wearable, and Zombie Spies keep Stock Invis Watch or Dead Ringer. Cloak and Dagger is not retained.
 * **Knockback & Syringe Pin-Stall (`rlze_combat`):** Default knockback increases to `6.5`, horizontal speed cap to `780 HU/s`, and grounded lift to `165 HU/s`. Counter-momentum correction helps arrest Zombies rushing directly toward Survivors. Syringe hits damp horizontal movement to `15%` and refresh a `0.35s` `75%` slow every `0.25s`.
-* **Movement & Class Counterplay (`rlze_combat`):** Ladder speed defaults to `310 HU/s`, with `190 HU/s` left/right ladder strafe. Human Snipers can wall-climb by melee-swinging toward a surface within `75 HU`. Human Pyro airblasts have a configurable `3.5s` cooldown, and Human fall damage is reduced to `25%` while Zombies take none.
+* **Movement & Class Counterplay (`rlze_combat`):** Ladder speed defaults to `310 HU/s`, with `190 HU/s` left/right ladder strafe. Snipers could wall-climb by melee-swinging toward a surface within `75 HU` (Zombie-only since v1.3.2). Human Pyro airblasts have a configurable `3.5s` cooldown, and Human fall damage is reduced to `25%` while Zombies take none.
 * **Class Item & Teleporter Rules (`rlze_classes`):** Rocket Jumper, Sticky Jumper and Thermal Thruster are removed on spawn/inventory application. Cloak and Dagger is prevented from cloaking; Human and Zombie Spy cloak meter drains an additional `12%` per second. With `sm_rlze_personal_teleporters 1`, only the living Human Engineer who built a teleporter can use it.
 * **Tactical Leader Cooldown (`rlze_classes`):** Beacon and voice-command callouts are limited by an `8s` per-Leader cooldown.
 * **Chat/Voice Noise Reduction (`rlze_mapbridge`):** `sm_rlze_block_voice_subtitles 1` blocks TF2 voice subtitle messages while preserving voice audio. `sm_rlze_hide_chat_triggers 1` hides public `!` and `/` command trigger messages while allowing the commands to execute.
@@ -67,7 +76,9 @@ Includes the v1.1.3 flashlight and stage-win features, plus the new data-driven 
 | **Shoot Yellow Props** | BLU Survivors | Damage shootable vents, barricades & boss cores (displays live remaining HP) |
 | **Equip The Atomizer** | BLU Scout | Unlocks **1 mid-air jump** (exact double-jump; stock Scout is single-jump only) |
 | **Hold `W` / `S` near a ladder** | All players | Climb CS:S `func_ladder` volumes at up to `310 HU/s`, strafe with `A` / `D`, and press `Space` to jump off |
-| **Human Sniper melee swing at a wall** | BLU Sniper | Launch upward when a surface is detected within `75 HU` |
+| **Zombie Sniper melee swing at a wall** | RED Zombie Sniper | Launch upward when a surface is detected within `75 HU` |
+| **`!stuck`** or `sm_stuck` | All players | Free yourself from props / walls (nearest free spot, else last safe position; `8s` cooldown) |
+| **Huntsman / Fortified Compound** | BLU Sniper | Arrows explode on impact, damaging nearby Zombies |
 | **Human Pyro airblast** | BLU Pyro | One airblast every `sm_rlze_airblast_cooldown` seconds |
 | **Build Sentry (Stock Wrench)** | BLU Engineer | Deploys rapid **Mini-Sentry** + passive `+10` metal regeneration |
 | **Hold Sapper + `R` / `M1`** | BLU Spy | Plant a **Cyan Freeze Tripmine** to slow/freeze chasing Zombies |
@@ -143,7 +154,12 @@ Each module auto-generates its own `.cfg` file inside `tf/cfg/sourcemod/` on fir
 | `sm_rlze_ladders` | `1` | Enable CS:S `func_ladder` climbing and ladder jump-off movement. |
 | `sm_rlze_ladder_speed` | `310.0` | Vertical climbing speed in Hammer units per second. |
 | `sm_rlze_ladder_strafe` | `190.0` | Horizontal left/right speed while attached to ladders. |
-| `sm_rlze_sniper_climb` | `1` | Enable Human Sniper melee wall-climb. |
+| `sm_rlze_sniper_climb` | `1` | Enable **Zombie** Sniper melee wall-climb (Humans cannot climb). |
+| `sm_rlze_scout_speed_scale` | `0.85` | Speed multiplier for Human Scouts (`1.0` = stock). |
+| `sm_rlze_fon_boost_scale` | `0.55` | Scales the upward self-push from Force-of-Nature shots while airborne (`1.0` = stock). |
+| `sm_rlze_bow_explosion` | `1` | Human Huntsman / Fortified Compound arrows explode on impact. |
+| `sm_rlze_bow_explosion_damage` | `90.0` | Explosion damage dealt to Zombies in radius. |
+| `sm_rlze_bow_explosion_radius` | `170.0` | Explosion radius in Hammer units. |
 | `sm_rlze_airblast_cooldown` | `3.5` | Minimum seconds between Human Pyro airblasts. |
 | `sm_rlze_falldamage_scale` | `0.25` | Human fall-damage multiplier; Zombies take no fall damage. |
 

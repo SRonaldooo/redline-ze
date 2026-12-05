@@ -22,7 +22,7 @@ public Plugin myinfo =
     name        = "[Redline ZE] Map Bridge, Stage Timers & Entity Glows",
     author      = RLZE_AUTHOR,
     description = "Map-Profile loader, Survivor E/+use switches, F-key !fl flashlight, stage auto-win, HUD timers & 3D glows.",
-    version     = "1.3.1",
+    version     = "1.3.2",
     url         = "https://github.com/SRonaldooo/redline-ze"
 };
 

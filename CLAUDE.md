@@ -1,6 +1,6 @@
 # Redline ZE — Claude Code guide
 
-Zombie Escape for **64-bit TF2** on **SourceMod 1.12**. Current release: **v1.3.1**.
+Zombie Escape for **64-bit TF2** on **SourceMod 1.12**. Current release: **v1.3.2**.
 
 ## Layout
 - `addons/sourcemod/scripting/rlze_{core,combat,classes,mapbridge}.sp` — the 4 plugins
