@@ -15,7 +15,7 @@ public Plugin myinfo =
     name        = "[Redline ZE] Special Class Kits & Tactical Leader",
     author      = RLZE_AUTHOR,
     description = "Engineer Mini-Sentry & metal regen, Spy Freeze Mines & Spy-cicle, Zombie ESP, and !vl Leader.",
-    version     = "1.3.0",
+    version     = "1.3.1",
     url         = "https://github.com/SRonaldooo/redline-ze"
 };
 
@@ -204,6 +204,33 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
 }
 
 
+int GetSpyWatchEntity(int client)
+{
+    if (client <= 0 || client > MaxClients || !IsClientInGame(client)
+        || TF2_GetPlayerClass(client) != TFClass_Spy)
+    {
+        return -1;
+    }
+
+    for (int slot = 0; slot <= 7; slot++)
+    {
+        int weapon = GetPlayerWeaponSlot(client, slot);
+        if (weapon <= MaxClients || !IsValidEntity(weapon))
+        {
+            continue;
+        }
+
+        char classname[BUF_MED];
+        GetEntityClassname(weapon, classname, sizeof(classname));
+        if (StrContains(classname, "tf_weapon_invis", false) == 0)
+        {
+            return weapon;
+        }
+    }
+
+    return -1;
+}
+
 public void Event_PostInventoryApplication(Event event, const char[] name, bool dontBroadcast)
 {
     int client = GetClientOfUserId(event.GetInt("userid"));
@@ -268,7 +295,7 @@ public void Frame_EnforceWeaponRules(int userid)
 
     if (TF2_GetPlayerClass(client) == TFClass_Spy)
     {
-        int watch = GetPlayerWeaponSlot(client, TFWeaponSlot_PDA);
+        int watch = GetSpyWatchEntity(client);
         if (watch > MaxClients && IsValidEntity(watch)
             && HasEntProp(watch, Prop_Send, "m_iItemDefinitionIndex")
             && GetEntProp(watch, Prop_Send, "m_iItemDefinitionIndex") == 60)
@@ -491,7 +518,7 @@ public Action OnPlayerRunCmd(int client, int &buttons)
     Action result = Plugin_Continue;
     if (TF2_GetPlayerClass(client) == TFClass_Spy)
     {
-        int watch = GetPlayerWeaponSlot(client, TFWeaponSlot_PDA);
+        int watch = GetSpyWatchEntity(client);
         if (watch > MaxClients && IsValidEntity(watch)
             && HasEntProp(watch, Prop_Send, "m_iItemDefinitionIndex")
             && GetEntProp(watch, Prop_Send, "m_iItemDefinitionIndex") == 60)
@@ -966,7 +993,7 @@ public Action Command_VoiceMenu(int client, const char[] command, int argc)
     float now = GetGameTime();
     if (now < g_flNextLeaderCmd[client])
     {
-        return Plugin_Handled;
+        return Plugin_Continue;
     }
     g_flNextLeaderCmd[client] = now + g_cvLeaderCooldown.FloatValue;
 
