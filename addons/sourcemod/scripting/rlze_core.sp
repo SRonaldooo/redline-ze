@@ -13,7 +13,7 @@ public Plugin myinfo =
     name        = "[Redline ZE] Core Infection & Round Engine",
     author      = RLZE_AUTHOR,
     description = "Redline: Zombie Escape core infection loop, Alpha Zombies, life caps, and round clock.",
-    version     = "1.2.0",
+    version     = "1.3.0",
     url         = ""
 };
 
@@ -26,6 +26,7 @@ ConVar g_cvZombieHP;
 ConVar g_cvAlphaLives;
 ConVar g_cvZombieLives;
 ConVar g_cvDefaultRoundTime;
+ConVar g_cvPlayerScale;
 
 GlobalForward g_fwdFirstInfection;
 GlobalForward g_fwdPlayerInfected;
@@ -61,6 +62,7 @@ bool g_bWasAlphaLastRound[MAXPLAYERS + 1];
 bool g_bOutOfLives[MAXPLAYERS + 1];
 int  g_iLivesUsed[MAXPLAYERS + 1];
 int  g_iZombieMaxHP[MAXPLAYERS + 1];
+bool g_bWasHumanAtOutbreak[MAXPLAYERS + 1];
 
 public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max)
 {
@@ -89,6 +91,7 @@ public void OnPluginStart()
     g_cvAlphaLives       = CreateConVar("sm_rlze_alpha_lives", "4", "Max lives per round for Alpha Zombies (0 = infinite).", _, true, 0.0, true, 20.0);
     g_cvZombieLives      = CreateConVar("sm_rlze_zombie_lives", "3", "Max lives per round for Regular Zombies (0 = infinite).", _, true, 0.0, true, 20.0);
     g_cvDefaultRoundTime = CreateConVar("sm_rlze_default_roundtime", "900", "Fallback round time in seconds if map omits roundtime_new.", _, true, 60.0, true, 7200.0);
+    g_cvPlayerScale       = CreateConVar("sm_rlze_player_scale", "0.78", "Uniform player model and collision-hull scale.", _, true, 0.5, true, 1.0);
 
     AutoExecConfig(true, "redline_ze_core");
     UpdateMapEligibility();
@@ -131,12 +134,16 @@ public void OnConfigsExecuted()
 {
     if (!IsModEnabled())
     {
+        SetConVarSafeInt("tf_avoidteammates", 1);
+        SetConVarSafeInt("tf_avoidteammates_pushaway", 1);
         return;
     }
 
     SetConVarSafeInt("mp_autoteambalance", 0);
     SetConVarSafeInt("mp_teams_unbalance_limit", 0);
     SetConVarSafeInt("tf_weapon_criticals", 0);
+    SetConVarSafeInt("tf_avoidteammates", 1);
+    SetConVarSafeInt("tf_avoidteammates_pushaway", 0);
 }
 
 public void OnClientPutInServer(int client)
@@ -166,6 +173,7 @@ void ResetClientState(int client)
     g_bOutOfLives[client] = false;
     g_iLivesUsed[client] = 0;
     g_iZombieMaxHP[client] = 0;
+    g_bWasHumanAtOutbreak[client] = false;
 }
 
 public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
@@ -196,15 +204,16 @@ public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
             {
                 SwitchTeamAlive(i, TFTeam_Blue);
             }
+
             if (!IsPlayerAlive(i))
             {
                 TF2_RespawnPlayer(i);
             }
             else
             {
-                TF2_RegeneratePlayer(i);
+                ResetHumanVitals(i);
+                RequestFrame(Frame_ApplyPlayerScale, GetClientUserId(i));
             }
-            SetEntProp(i, Prop_Send, "m_CollisionGroup", COLLISION_NO_PLAYER);
         }
     }
 
@@ -254,8 +263,15 @@ void TriggerFirstInfection()
 
     for (int i = 1; i <= MaxClients; i++)
     {
-        if (IsClientInGame(i) && IsPlayerAlive(i) && TF2_GetClientTeam(i) == TFTeam_Blue)
+        g_bWasHumanAtOutbreak[i] = false;
+        if (!IsClientInGame(i))
         {
+            continue;
+        }
+
+        if (IsPlayerAlive(i) && TF2_GetClientTeam(i) == TFTeam_Blue && !g_bOutOfLives[i])
+        {
+            g_bWasHumanAtOutbreak[i] = true;
             candidates[totalCount++] = i;
             if (!g_bWasAlphaLastRound[i])
             {
@@ -266,8 +282,9 @@ void TriggerFirstInfection()
 
     if (totalCount < 2)
     {
-        PrintToChatAll("%s Solo test mode (need 2+ players for auto-infect). Use \x07FFD700!rlze_infect @me \x07EBEBEBto test Zombie side!", RLZE_CHAT_TAG);
+        PrintToChatAll("%s Solo test mode (need 2+ players for auto-infect). Use \\x07FFD700!rlze_infect @me \\x07EBEBEBto test Zombie side!", RLZE_CHAT_TAG);
         g_bFirstInfectionDone = true;
+        InfectNonSurvivorsAtOutbreak();
         return;
     }
 
@@ -316,10 +333,24 @@ void TriggerFirstInfection()
     }
 
     g_bFirstInfectionDone = true;
-    PrintToChatAll("%s \x07FF4040%d Alpha Zombie%s \x07EBEBEBcrossed the Redline! Hold the line and escape!", RLZE_CHAT_TAG, infectedSoFar, (infectedSoFar == 1) ? "" : "s");
+    InfectNonSurvivorsAtOutbreak();
+    PrintToChatAll("%s \\x07FF4040%d Alpha Zombie%s \\x07EBEBEBcrossed the Redline! Hold the line and escape!", RLZE_CHAT_TAG, infectedSoFar, (infectedSoFar == 1) ? "" : "s");
 
     Call_StartForward(g_fwdFirstInfection);
     Call_Finish();
+}
+
+void InfectNonSurvivorsAtOutbreak()
+{
+    for (int client = 1; client <= MaxClients; client++)
+    {
+        if (!IsClientInGame(client) || g_bWasHumanAtOutbreak[client] || g_bIsZombie[client] || g_bOutOfLives[client])
+        {
+            continue;
+        }
+
+        InfectPlayer(client, 0, false);
+    }
 }
 
 void InfectPlayer(int victim, int attacker = 0, bool alpha = false, int humanSnapshot = 0)
@@ -330,6 +361,7 @@ void InfectPlayer(int victim, int attacker = 0, bool alpha = false, int humanSna
     }
 
     g_bIsZombie[victim] = true;
+    g_bWasHumanAtOutbreak[victim] = false;
     g_bIsAlpha[victim] = alpha;
     g_bOutOfLives[victim] = false;
     g_iLivesUsed[victim] = 0;
@@ -378,6 +410,7 @@ void InfectPlayer(int victim, int attacker = 0, bool alpha = false, int humanSna
     }
 
     RequestFrame(Frame_ApplyZombieLoadout, GetClientUserId(victim));
+    RequestFrame(Frame_ApplyPlayerScale, GetClientUserId(victim));
 
     EmitSoundToAll("vo/nemesis.mp3", victim, SNDCHAN_VOICE, SNDLEVEL_SCREAMING);
     SendInfectionFade(victim);
@@ -412,15 +445,30 @@ public void Frame_ApplyZombieLoadout(int userid)
         return;
     }
 
-    SetEntProp(client, Prop_Send, "m_CollisionGroup", COLLISION_NO_PLAYER);
-
     TF2_RemoveWeaponSlot(client, TFWeaponSlot_Primary);
     TF2_RemoveWeaponSlot(client, TFWeaponSlot_Secondary);
     TF2_RemoveWeaponSlot(client, TFWeaponSlot_Grenade);
     TF2_RemoveWeaponSlot(client, TFWeaponSlot_Building);
-    TF2_RemoveWeaponSlot(client, TFWeaponSlot_PDA);
     TF2_RemoveWeaponSlot(client, TFWeaponSlot_Item1);
     TF2_RemoveWeaponSlot(client, TFWeaponSlot_Item2);
+
+    // Spy watch lives in the PDA slot; retain Stock Invis Watch and Dead Ringer,
+    // but never retain Cloak and Dagger (item definition 60).
+    if (TF2_GetPlayerClass(client) == TFClass_Spy)
+    {
+        int spyWatch = GetPlayerWeaponSlot(client, TFWeaponSlot_PDA);
+        bool keepWatch = spyWatch > MaxClients && IsValidEntity(spyWatch)
+            && HasEntProp(spyWatch, Prop_Send, "m_iItemDefinitionIndex")
+            && GetEntProp(spyWatch, Prop_Send, "m_iItemDefinitionIndex") != 60;
+        if (!keepWatch)
+        {
+            TF2_RemoveWeaponSlot(client, TFWeaponSlot_PDA);
+        }
+    }
+    else
+    {
+        TF2_RemoveWeaponSlot(client, TFWeaponSlot_PDA);
+    }
 
     StripZombieWearableShields(client);
 
@@ -440,11 +488,14 @@ public void Frame_ApplyZombieLoadout(int userid)
 void StripZombieWearableShields(int client)
 {
     int ent = -1;
-    while ((ent = FindEntityByClassname(ent, "tf_wearable_demoshield")) != -1)
+    if (TF2_GetPlayerClass(client) != TFClass_DemoMan)
     {
-        if (GetEntPropEnt(ent, Prop_Send, "m_hOwnerEntity") == client)
+        while ((ent = FindEntityByClassname(ent, "tf_wearable_demoshield")) != -1)
         {
-            TF2_RemoveWearable(client, ent);
+            if (GetEntPropEnt(ent, Prop_Send, "m_hOwnerEntity") == client)
+            {
+                TF2_RemoveWearable(client, ent);
+            }
         }
     }
 
@@ -519,83 +570,238 @@ public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, floa
         return Plugin_Continue;
     }
 
-    if (attacker >= 1 && attacker <= MaxClients && attacker != victim && IsClientInGame(attacker))
+    if (attacker < 1 || attacker > MaxClients || attacker == victim || !IsClientInGame(attacker))
     {
-        if (!g_bFirstInfectionDone)
+        return Plugin_Continue;
+    }
+
+    if (!g_bFirstInfectionDone)
+    {
+        damage = 0.0;
+        return Plugin_Changed;
+    }
+
+    if (!g_bIsZombie[attacker] || g_bIsZombie[victim] || TF2_GetClientTeam(victim) != TFTeam_Blue)
+    {
+        return Plugin_Continue;
+    }
+
+    if (TF2_IsPlayerInCondition(victim, TFCond_Ubercharged)
+        || TF2_IsPlayerInCondition(victim, TFCond_UberchargedCanteen)
+        || TF2_IsPlayerInCondition(victim, TFCond_UberchargedHidden)
+        || TF2_IsPlayerInCondition(victim, TFCond_UberchargedOnTakeDamage)
+        || TF2_IsPlayerInCondition(victim, TFCond_Bonked))
+    {
+        damage = 0.0;
+        return Plugin_Handled;
+    }
+
+    int melee = GetPlayerWeaponSlot(attacker, TFWeaponSlot_Melee);
+    if (melee <= MaxClients || !IsValidEntity(melee) || weapon != melee)
+    {
+        return Plugin_Continue;
+    }
+
+    bool demoknightCharge = TF2_GetPlayerClass(attacker) == TFClass_DemoMan
+        && TF2_IsPlayerInCondition(attacker, TFCond_Charging);
+    Action result = Plugin_Continue;
+
+    if (demoknightCharge)
+    {
+        if (damage > 95.0)
         {
-            damage = 0.0;
-            return Plugin_Changed;
+            damage = 95.0;
+            result = Plugin_Changed;
+        }
+    }
+    else
+    {
+        if ((damagetype & DMG_CRIT) != 0)
+        {
+            damagetype &= ~DMG_CRIT;
+            result = Plugin_Changed;
         }
 
-        if (g_bIsZombie[attacker] && !g_bIsZombie[victim] && TF2_GetClientTeam(victim) == TFTeam_Blue)
+        float maxDamage = GetZombieMeleeDamageCap(TF2_GetPlayerClass(attacker));
+        if (damage > maxDamage)
         {
-            if (TF2_GetPlayerClass(victim) == TFClass_Spy && HasEntProp(victim, Prop_Send, "m_bFeignDeathReady") && GetEntProp(victim, Prop_Send, "m_bFeignDeathReady") == 1)
-            {
-                damage = 65.0;
-                return Plugin_Changed;
-            }
-
-            InfectPlayer(victim, attacker, false);
-            return Plugin_Handled;
+            damage = maxDamage;
+            result = Plugin_Changed;
         }
     }
 
-    return Plugin_Continue;
+    if (TF2_GetPlayerClass(victim) == TFClass_Spy
+        && HasEntProp(victim, Prop_Send, "m_bFeignDeathReady")
+        && GetEntProp(victim, Prop_Send, "m_bFeignDeathReady") == 1)
+    {
+        if (damage > 65.0)
+        {
+            damage = 65.0;
+        }
+        return Plugin_Changed;
+    }
+
+    if (RoundToCeil(damage) >= GetClientHealth(victim))
+    {
+        damage = 0.0;
+        InfectPlayer(victim, attacker, false);
+        return Plugin_Handled;
+    }
+
+    return result;
+}
+
+float GetZombieMeleeDamageCap(TFClassType zombieClass)
+{
+    switch (zombieClass)
+    {
+        case TFClass_Scout:
+        {
+            return 50.0;
+        }
+        case TFClass_Heavy:
+        {
+            return 85.0;
+        }
+        case TFClass_Soldier, TFClass_DemoMan:
+        {
+            return 80.0;
+        }
+        case TFClass_Pyro:
+        {
+            return 75.0;
+        }
+        case TFClass_Medic, TFClass_Sniper:
+        {
+            return 70.0;
+        }
+        case TFClass_Spy, TFClass_Engineer:
+        {
+            return 65.0;
+        }
+    }
+    return 75.0;
 }
 
 public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast)
 {
-    if (!IsModEnabled() || !g_bRoundActive)
+    if (!IsModEnabled())
     {
         return;
     }
 
-    int userid = event.GetInt("userid");
+    RequestFrame(Frame_HandlePlayerSpawn, event.GetInt("userid"));
+}
+
+public void Frame_HandlePlayerSpawn(int userid)
+{
     int client = GetClientOfUserId(userid);
     if (client <= 0 || !IsClientInGame(client) || !IsPlayerAlive(client))
     {
         return;
     }
 
-    SetEntProp(client, Prop_Send, "m_CollisionGroup", COLLISION_NO_PLAYER);
-
-    if (!g_bFirstInfectionDone)
+    if (!g_bRoundActive)
     {
-        if (TF2_GetClientTeam(client) == TFTeam_Red)
-        {
-            SwitchTeamAlive(client, TFTeam_Blue);
-            TF2_RespawnPlayer(client);
-        }
+        ApplyPlayerScale(client);
         return;
     }
 
-    if (!g_bIsZombie[client] && TF2_GetClientTeam(client) == TFTeam_Red)
+    if (g_bFirstInfectionDone)
     {
-        g_bIsZombie[client] = true;
-        g_bIsAlpha[client] = false;
-        g_iLivesUsed[client] = 0;
-        g_iZombieMaxHP[client] = g_cvZombieHP.IntValue;
-        FireInfectedForward(client, 0, false);
+        if (g_bIsZombie[client] || !g_bWasHumanAtOutbreak[client] || TF2_GetClientTeam(client) != TFTeam_Blue)
+        {
+            if (!g_bIsZombie[client])
+            {
+                InfectPlayer(client, 0, false);
+            }
+            else
+            {
+                if (TF2_GetClientTeam(client) != TFTeam_Red)
+                {
+                    SwitchTeamAlive(client, TFTeam_Red);
+                }
+                RequestFrame(Frame_ApplyZombieLoadout, userid);
+                ApplyPlayerScale(client);
+            }
+            return;
+        }
+    }
+    else if (TF2_GetClientTeam(client) != TFTeam_Blue)
+    {
+        SwitchTeamAlive(client, TFTeam_Blue);
+        TF2_RespawnPlayer(client);
+        return;
     }
 
-    if (g_bIsZombie[client])
+    ResetHumanVitals(client);
+    ApplyPlayerScale(client);
+}
+
+void ResetHumanVitals(int client)
+{
+    if (client <= 0 || client > MaxClients || !IsClientInGame(client) || !IsPlayerAlive(client))
     {
-        if (TF2_GetClientTeam(client) != TFTeam_Red)
-        {
-            SwitchTeamAlive(client, TFTeam_Red);
-        }
-        RequestFrame(Frame_ApplyZombieLoadout, userid);
+        return;
     }
+
+    g_bIsZombie[client] = false;
+    g_bIsAlpha[client] = false;
+    g_iZombieMaxHP[client] = 0;
+
+    TF2_RegeneratePlayer(client);
+    SetEntityHealth(client, GetClassBaseMaxHealth(TF2_GetPlayerClass(client)));
+}
+
+int GetClassBaseMaxHealth(TFClassType playerClass)
+{
+    switch (playerClass)
+    {
+        case TFClass_Scout, TFClass_Engineer, TFClass_Sniper, TFClass_Spy:
+        {
+            return 125;
+        }
+        case TFClass_Soldier:
+        {
+            return 200;
+        }
+        case TFClass_Pyro, TFClass_DemoMan:
+        {
+            return 175;
+        }
+        case TFClass_Heavy:
+        {
+            return 300;
+        }
+        case TFClass_Medic:
+        {
+            return 150;
+        }
+    }
+    return 125;
+}
+
+void ApplyPlayerScale(int client)
+{
+    if (client <= 0 || client > MaxClients || !IsClientInGame(client) || !IsPlayerAlive(client))
+    {
+        return;
+    }
+
+    char scaleStr[BUF_TINY];
+    g_cvPlayerScale.GetString(scaleStr, sizeof(scaleStr));
+    SetVariantString(scaleStr);
+    AcceptEntityInput(client, "SetModelScale");
+}
+
+public void Frame_ApplyPlayerScale(int userid)
+{
+    ApplyPlayerScale(GetClientOfUserId(userid));
 }
 
 public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast)
 {
-    if (!IsModEnabled() || !g_bRoundActive || !g_bFirstInfectionDone)
-    {
-        return;
-    }
-
-    if ((event.GetInt("death_flags") & TF_DEATHFLAG_DEADRINGER) != 0)
+    if (!IsModEnabled() || !g_bRoundActive)
     {
         return;
     }
@@ -607,15 +813,27 @@ public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast
         return;
     }
 
+    if (!g_bFirstInfectionDone)
+    {
+        CreateTimer(0.15, Timer_RespawnDuringSetup, userid, TIMER_FLAG_NO_MAPCHANGE);
+        return;
+    }
+
+    if ((event.GetInt("death_flags") & TF_DEATHFLAG_DEADRINGER) != 0)
+    {
+        return;
+    }
+
     if (!g_bIsZombie[victim])
     {
         g_bIsZombie[victim] = true;
+        g_bWasHumanAtOutbreak[victim] = false;
         g_bIsAlpha[victim] = false;
         g_iLivesUsed[victim] = 0;
         g_iZombieMaxHP[victim] = g_cvZombieHP.IntValue;
         ChangeClientTeam(victim, view_as<int>(TFTeam_Red));
         FireInfectedForward(victim, 0, false);
-        PrintToChat(victim, "%s You fell and joined the \x07FF4040Redline Horde\x07EBEBEB!", RLZE_CHAT_TAG);
+        PrintToChat(victim, "%s You fell and joined the \\x07FF4040Redline Horde\\x07EBEBEB!", RLZE_CHAT_TAG);
     }
     else
     {
@@ -625,11 +843,43 @@ public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast
         {
             g_bOutOfLives[victim] = true;
             RequestFrame(Frame_MoveEliminatedZombieToSpec, userid);
-            PrintToChat(victim, "%s \x07FF4040Out of Zombie lives (%d/%d)! \x07EBEBEBYou will return next round.", RLZE_CHAT_TAG, g_iLivesUsed[victim], maxLives);
+            PrintToChat(victim, "%s \\x07FF4040Out of Zombie lives (%d/%d)! \\x07EBEBEBYou will return next round.", RLZE_CHAT_TAG, g_iLivesUsed[victim], maxLives);
         }
     }
 
     RequestFrame(Frame_CheckWinConditions);
+}
+
+public Action Timer_RespawnDuringSetup(Handle timer, int userid)
+{
+    int client = GetClientOfUserId(userid);
+    if (client <= 0 || !IsClientInGame(client) || IsPlayerAlive(client) || !g_bRoundActive)
+    {
+        return Plugin_Stop;
+    }
+
+    if (g_bFirstInfectionDone || !g_bWasHumanAtOutbreak[client])
+    {
+        if (!g_bIsZombie[client])
+        {
+            InfectPlayer(client, 0, false);
+        }
+        else
+        {
+            ChangeClientTeam(client, view_as<int>(TFTeam_Red));
+            TF2_RespawnPlayer(client);
+        }
+        return Plugin_Stop;
+    }
+
+    if (TF2_GetClientTeam(client) != TFTeam_Blue)
+    {
+        ChangeClientTeam(client, view_as<int>(TFTeam_Blue));
+    }
+    g_bIsZombie[client] = false;
+    g_iZombieMaxHP[client] = 0;
+    TF2_RespawnPlayer(client);
+    return Plugin_Stop;
 }
 
 public void Frame_MoveEliminatedZombieToSpec(int userid)
