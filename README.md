@@ -3,7 +3,7 @@
 [![Build & Package](https://github.com/SRonaldooo/redline-ze/actions/workflows/build.yml/badge.svg)](https://github.com/SRonaldooo/redline-ze/actions)
 [![SourceMod 1.12+](https://img.shields.io/badge/SourceMod-1.12%2B%20(64--bit)-orange)](https://www.sourcemod.net/)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Release-v1.3.2-brightgreen)](https://github.com/SRonaldooo/redline-ze/releases)
+[![Version](https://img.shields.io/badge/Release-v1.3.3-brightgreen)](https://github.com/SRonaldooo/redline-ze/releases)
 
 **Redline: Zombie Escape (`Redline ZE`)** is a modular, modern 64-bit SourceMod plugin suite for **Team Fortress 2 Zombie Escape (`ze_*`)** dedicated servers, authored by **QuickStick**.
 
@@ -24,6 +24,16 @@ Redline ZE is split into five independent plugins communicating through a lightw
 | **Class Kits & Leader** | `rlze_classes.smx` | Adds Jumper/Jetpack bans, faster Spy cloak drain and Cloak-and-Dagger blocking, builder-only Human Engineer teleporters, existing Engineer/Spy kits, Zombie ESP, and an **8-second Tactical Leader beacon cooldown**. |
 
 ---
+
+## ✨ What's New in `v1.3.3`
+
+* **Item controls & HUD (`rlze_items`):** Held items are used with **Mouse3** (`sm_rlze_item_use_key 2`) or `!item`, and dropped with TF2's **Drop Item** key (default `L`) or `!drop`. The left-side HUD shows `READY` or a red `COOLDOWN Ns` using per-item `cooldown` values from the map profile.
+* **Safer item handling (`rlze_items`):** A map button in your crosshair takes priority over picking up a nearby item, and items can no longer be grabbed through walls or floors. Locked item buttons report "not ready yet" instead of being forced. The holder tag a map gives on pickup is removed on drop, death, infection, disconnect and round restart.
+* **Parented map buttons (`rlze_mapbridge`):** Buttons attached to moving parents (e.g. the Winter Bash elevator lever) are detected at their real world position. New `ze_winter_bash_v3_b3_tf2` profile.
+* **Playtest #2 balance (`rlze_core`, `rlze_combat`):** Stronger knockback (`sm_rlze_kb_scale 10`, `sm_rlze_kb_max_speed 950`, full approach brake), reduced Kamikaze knockback. Backstabs on Zombies deal `600` (`sm_rlze_backstab_damage`); the Spy-cicle keeps `350` + freeze. Zombie taunt kills infect Survivors instantly. Zombie Heavies keep their lunchbox, and max-health-drain melees are swapped for stock Fists.
+* **Rounds & maps (`rlze_core`, `rlze_mapbridge`):** Survivors win when a map hazard wipes every Zombie at once (finale nukes). Zombies can press map buttons by default. CS:S debris physboxes (bosses) are now hittable by bullets, and "joined team" chat spam is hidden.
+* **Ladders & jumps (`rlze_combat`, `rlze_classes`):** Brush-based ladders (`sm_rlze_ladder_brush_name`, e.g. metro) are climbable without making nearby walls climbable. The blast-jump nerf also applies during waiting-for-players, and banned jumper weapons are replaced with their stock weapon.
+* **Server QoL:** `!rtv` / `!nominate` enabled; `!commands` show in chat while `/commands` stay silent. Alpha Zombie HP scales with the human count at infection time.
 
 ## ✨ What's New in `v1.3.2`
 
@@ -76,6 +86,10 @@ Includes the v1.1.3 flashlight and stage-win features, plus the new data-driven 
 |---|---|---|
 | **`E` (`MEDIC!`)** or **`+use`** | BLU Survivors | Activate **Green**-glowing map switches & elevator panels within `108` units |
 | **`F` (`+inspect_server`)**, `!fl`, `!flashlight`, or `impulse 100` | All human players | Toggle a personal dynamic flashlight; its light entity is transmitted only to its owner |
+| **`E` near a glowing item orb** | BLU Survivors | Pick up a ported CS:S map item (a map button in your crosshair takes priority; no pickups through walls) |
+| **Mouse3 (middle click)** or **`!item`** | Item holder | Use the held item's ability; the left-side HUD shows `READY` or a red `COOLDOWN Ns` |
+| **TF2 "Drop Item" key (default `L`)** or **`!drop`** | Item holder | Drop the held item at your feet |
+| **`!rtv`**, **`!nominate`** | All players | Rock the vote / nominate the next map (`!commands` show in chat; `/commands` stay silent) |
 | **Shoot Yellow Props** | BLU Survivors | Damage shootable vents, barricades & boss cores (displays live remaining HP) |
 | **Equip The Atomizer** | BLU Scout | Unlocks **1 mid-air jump** (exact double-jump; stock Scout is single-jump only) |
 | **Hold `W` / `S` near a ladder** | All players | Climb CS:S `func_ladder` volumes at up to `310 HU/s`, strafe with `A` / `D`, and press `Space` to jump off |
@@ -130,6 +144,10 @@ Each module auto-generates its own `.cfg` file inside `tf/cfg/sourcemod/` on fir
 | ConVar | Default | Description |
 |---|---:|---|
 | `sm_rlze_player_scale` | `0.78` | Uniform player model/collision hull scale, applied on spawn. |
+| `sm_rlze_backstab_damage` | `600` | Damage a Survivor backstab deals to a Zombie (`0` = stock instant kill). The Spy-cicle instead deals `350` and freezes. |
+| `sm_rlze_taunt_instakill` | `1` | Zombie taunt kills infect Survivors instantly; Survivor taunts on Zombies keep normal damage (Kamikaze excluded). |
+| `sm_rlze_world_wipe_win` | `1` | Survivors win if a map hazard (e.g. a finale nuke) wipes every Zombie at once. |
+| `sm_rlze_zombie_heavy_food` | `1` | Zombie Heavies keep their lunchbox secondary (Sandvich, Dalokohs, Steak...). |
 
 ### `redline_ze_mapbridge.cfg`
 | ConVar | Default | Description |
@@ -143,21 +161,26 @@ Each module auto-generates its own `.cfg` file inside `tf/cfg/sourcemod/` on fir
 | `sm_rlze_stage_autowin` | `1` | Enable the 6.5-second BLU stage-win fallback after a recognized stage-clear banner. |
 | `sm_rlze_block_voice_subtitles` | `1` | Hide `(Voice) Player: MEDIC!` subtitles while keeping voice audio. |
 | `sm_rlze_hide_chat_triggers` | `1` | Hide silent `/command` trigger text while commands still run. Public `!commands` (e.g. `!rtv`, `!nominate`) stay visible. |
+| `sm_rlze_hide_team_joins` | `1` | Hide the "*player* joined team RED/BLU" chat spam (infections move players constantly). |
+| `sm_rlze_shootable_debris` | `1` | Make CS:S debris-collision physboxes (e.g. bosses) hittable by TF2 bullets. |
 
 ### `redline_ze_combat.cfg`
 | ConVar | Default | Description |
 |---|---|---|
-| `sm_rlze_kb_scale` | `6.5` | Base Zombie horizontal knockback multiplier per damage point. |
+| `sm_rlze_kb_scale` | `10.0` | Base Zombie horizontal knockback multiplier per damage point. |
 | `sm_rlze_kb_heavy_mult` | `0.50` | Knockback multiplier on Zombie Heavy (`0.50` = `50%` resistance). |
 | `sm_rlze_kb_sentry_mult` | `0.35` | Sentry Gun knockback multiplier to prevent pinning Zombies to ceilings. |
-| `sm_rlze_kb_max_speed` | `780.0` | Maximum horizontal knockback speed (`HU/s`) applied to Zombies. |
+| `sm_rlze_kb_max_speed` | `950.0` | Maximum horizontal knockback speed (`HU/s`) applied to Zombies. |
 | `sm_rlze_kb_upward_lift` | `165.0` | Slight upward lift applied when knocking back grounded Zombies. |
-| `sm_rlze_blastjump_scale` | `0.55` | Multiplier on Survivor rocket/sticky jump impulse to prevent stage skips. |
+| `sm_rlze_kb_approach_brake` | `1.0` | Share of a Zombie's run toward the shooter cancelled on each hit (`1.0` = full stop, `0` = none). |
+| `sm_rlze_kamikaze_kb_scale` | `0.25` | Knockback multiplier for the Kamikaze (grenade) taunt explosion. |
+| `sm_rlze_blastjump_scale` | `0.55` | Multiplier on Survivor rocket/sticky jump impulse to prevent stage skips (also during waiting-for-players). |
 | `sm_rlze_infinite_ammo` | `1` | Automatically refill Survivor primary & secondary reserve ammo every second. |
 | `sm_rlze_scout_atomizer_jump` | `1` | Restrict Scout mid-air jump to an exact double-jump only with **The Atomizer**. |
 | `sm_rlze_ladders` | `1` | Enable CS:S `func_ladder` climbing and ladder jump-off movement. |
 | `sm_rlze_ladder_speed` | `310.0` | Vertical climbing speed in Hammer units per second. |
 | `sm_rlze_ladder_strafe` | `190.0` | Horizontal left/right speed while attached to ladders. |
+| `sm_rlze_ladder_brush_name` | `ladder` | Targetname of `func_brush` ladder volumes on ported maps that have no real `func_ladder` (e.g. metro). |
 | `sm_rlze_sniper_climb` | `1` | Enable **Zombie** Sniper melee wall-climb (Humans cannot climb). |
 | `sm_rlze_scout_speed_scale` | `0.85` | Speed multiplier for Human Scouts (`1.0` = stock). |
 | `sm_rlze_fon_boost_scale` | `0.55` | Scales the upward self-push from Force-of-Nature shots while airborne (`1.0` = stock). |
@@ -231,7 +254,7 @@ redline-ze/
 │   ├── rlze_mapbridge.sp                      # Map profiles, switches, boss HUD, flashlight & stage-win fallback
 │   ├── rlze_combat.sp                         # Knockback, Atomizer cap, CS:S ladders & infinite ammo
 │   ├── rlze_classes.sp                        # Engi/Spy ZE kits, Zombie ESP & !vl Tactical Leader
-│   └── rlze_items.sp                          # Ported CS:S map items: pickup (E), use (E / !item), drop
+│   └── rlze_items.sp                          # Ported CS:S map items: pickup (E), use (Mouse3 / !item), drop (L / !drop)
 ├── build.sh                                   # Local Linux/WSL compilation helper
 ├── LICENSE                                    # GNU General Public License v3.0
 └── README.md

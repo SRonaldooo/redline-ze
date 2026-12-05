@@ -15,7 +15,7 @@ public Plugin myinfo =
     name        = "[Redline ZE] Special Class Kits & Tactical Leader",
     author      = RLZE_AUTHOR,
     description = "Engineer Mini-Sentry & metal regen, Spy Freeze Mines & Spy-cicle, Zombie ESP, and !vl Leader.",
-    version     = "1.3.2",
+    version     = "1.3.3",
     url         = "https://github.com/SRonaldooo/redline-ze"
 };
 
@@ -800,13 +800,12 @@ public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, floa
         if (HasEntProp(weapon, Prop_Send, "m_iItemDefinitionIndex") && GetEntProp(weapon, Prop_Send, "m_iItemDefinitionIndex") == ITEM_SPYCICLE)
         {
             damage = 350.0;
+            damagetype &= ~DMG_CRIT;
             TF2_StunPlayer(victim, 3.0, 1.0, TF_STUNFLAGS_SMALLBONK, attacker);
             EmitSoundToAll("weapons/icicle_freeze_victim_01.wav", victim);
             return Plugin_Changed;
         }
-
-        damage = 950.0;
-        return Plugin_Changed;
+        // Every other knife: rlze_core owns the damage (sm_rlze_backstab_damage)
     }
 
     return Plugin_Continue;

@@ -59,6 +59,8 @@ float g_flItemUseNext[MAX_ITEMS];
 float g_flItemReadyAt[MAX_ITEMS];
 float g_flItemCooldown[MAX_ITEMS];
 float g_vItemLastPos[MAX_ITEMS][VEC3_LEN];
+char  g_sHolderPrevName[MAX_ITEMS][BUF_MED];
+char  g_sHolderName[MAX_ITEMS][BUF_MED];
 
 float g_flNextHint[MAXPLAYERS + 1];
 
@@ -337,13 +339,51 @@ int FindNearestFreeItem(int client)
         float pos[VEC3_LEN];
         GetEntPropVector(carrier, Prop_Data, "m_vecAbsOrigin", pos);
         float dist = GetVectorDistance(eye, pos);
-        if (dist < bestDist)
+        if (dist < bestDist && CanSeeCarrier(eye, pos, carrier))
         {
             bestDist = dist;
             best = i;
         }
     }
     return best;
+}
+
+// No grabbing items through walls / floors: the carrier (or something parented to it) must be the first thing hit
+bool CanSeeCarrier(const float eye[VEC3_LEN], const float pos[VEC3_LEN], int carrier)
+{
+    float target[VEC3_LEN];
+    target = pos;
+    target[AXIS_Z] += 8.0;
+
+    Handle tr = TR_TraceRayFilterEx(eye, target, MASK_SOLID, RayType_EndPoint, TraceFilter_ItemLos, carrier);
+
+    bool visible = true;
+    if (TR_DidHit(tr))
+    {
+        float hit[VEC3_LEN];
+        TR_GetEndPosition(hit, tr);
+        visible = GetVectorDistance(hit, target) <= 24.0;
+    }
+    delete tr;
+    return visible;
+}
+
+public bool TraceFilter_ItemLos(int entity, int contentsMask, any carrier)
+{
+    if (entity >= 1 && entity <= MaxClients)
+    {
+        return false;
+    }
+    if (entity == carrier)
+    {
+        return false;
+    }
+    if (entity > MaxClients && HasEntProp(entity, Prop_Data, "m_hMoveParent")
+        && GetEntPropEnt(entity, Prop_Data, "m_hMoveParent") == carrier)
+    {
+        return false;
+    }
+    return true;
 }
 
 void SetItemVisible(int idx, bool visible)
@@ -371,6 +411,14 @@ void PickupItem(int idx, int client)
 
     g_iItemOwner[idx] = GetClientUserId(client);
     GetClientAbsOrigin(client, g_vItemLastPos[idx]);
+
+    // Remember the name before the map's pickup relay renames the holder, so a drop can undo it
+    GetEntPropString(client, Prop_Data, "m_iName", g_sHolderPrevName[idx], sizeof(g_sHolderPrevName[]));
+    g_sHolderName[idx][0] = '\0';
+    DataPack pack;
+    CreateDataTimer(0.3, Timer_CaptureHolderName, pack, TIMER_FLAG_NO_MAPCHANGE);
+    pack.WriteCell(idx);
+    pack.WriteCell(g_iItemOwner[idx]);
 
     // Map-side pickup logic first (tags the holder, plays effects, announces...)
     if (g_sItemRelay[idx][0] != '\0')
@@ -414,9 +462,48 @@ void GetUseKeyName(char[] buffer, int maxlen)
     }
 }
 
+// Relay outputs run through the event queue, so read the holder's new name a moment after pickup
+public Action Timer_CaptureHolderName(Handle timer, DataPack pack)
+{
+    pack.Reset();
+    int idx = pack.ReadCell();
+    int uid = pack.ReadCell();
+    if (idx < g_iItemCount && g_iItemOwner[idx] == uid)
+    {
+        int client = GetClientOfUserId(uid);
+        if (client > 0 && IsClientInGame(client))
+        {
+            char name[BUF_MED];
+            GetEntPropString(client, Prop_Data, "m_iName", name, sizeof(name));
+            if (!StrEqual(name, g_sHolderPrevName[idx]))
+            {
+                strcopy(g_sHolderName[idx], sizeof(g_sHolderName[]), name);
+            }
+        }
+    }
+    return Plugin_Stop;
+}
+
+// Undo the map's holder tag so an ex-holder no longer passes the item's filter_activator_name checks
+void RestoreHolderName(int idx, int owner)
+{
+    if (owner > 0 && IsClientInGame(owner) && g_sHolderName[idx][0] != '\0')
+    {
+        char name[BUF_MED];
+        GetEntPropString(owner, Prop_Data, "m_iName", name, sizeof(name));
+        if (StrEqual(name, g_sHolderName[idx]))
+        {
+            SetEntPropString(owner, Prop_Data, "m_iName", g_sHolderPrevName[idx]);
+        }
+    }
+    g_sHolderName[idx][0] = '\0';
+    g_sHolderPrevName[idx][0] = '\0';
+}
+
 void DropItem(int idx)
 {
     int owner = GetClientOfUserId(g_iItemOwner[idx]);
+    RestoreHolderName(idx, owner);
     float pos[VEC3_LEN];
     if (owner > 0 && IsClientInGame(owner))
     {
@@ -479,6 +566,7 @@ void UseItem(int client)
     char parts[8][BUF_MED];
     int count = ExplodeString(names, ",", parts, sizeof(parts), sizeof(parts[]));
     int pressed = 0;
+    int found = 0;
     for (int i = 0; i < count; i++)
     {
         TrimString(parts[i]);
@@ -488,14 +576,26 @@ void UseItem(int client)
         }
 
         int button = FindButtonByName(parts[i]);
-        if (button != -1)
+        if (button == -1)
         {
-            AcceptEntityInput(button, "Press", client, client);
-            pressed++;
+            continue;
         }
+        found++;
+
+        // "Press" ignores the lock, but maps lock item buttons as their own cooldown / stage gate
+        if (HasEntProp(button, Prop_Data, "m_bLocked") && GetEntProp(button, Prop_Data, "m_bLocked") != 0)
+        {
+            continue;
+        }
+        AcceptEntityInput(button, "Press", client, client);
+        pressed++;
     }
 
-    if (pressed > 0)
+    if (pressed == 0 && found > 0)
+    {
+        PrintToChat(client, "%s \x07FF5050%s is not ready yet.", RLZE_CHAT_TAG, g_sItemDisplay[idx]);
+    }
+    else if (pressed > 0)
     {
         PrintToChat(client, "%s Used %s.", RLZE_CHAT_TAG, g_sItemDisplay[idx]);
         if (g_flItemCooldown[idx] > 0.0)
@@ -577,7 +677,8 @@ public Action Command_VoiceMenu(int client, const char[] command, int argc)
         return Plugin_Continue;
     }
 
-    if (CountHeldItems(client) < ITEM_MAX_HELD)
+    // A map button in the crosshair (elevator, door...) wins over grabbing a nearby item
+    if (CountHeldItems(client) < ITEM_MAX_HELD && !IsLookingAtOtherMapButton(client))
     {
         int nearby = FindNearestFreeItem(client);
         if (nearby != -1)
@@ -657,8 +758,13 @@ public Action Command_DropItem(int client, int args)
 
 public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
 {
+    // The map's entities were respawned; just untag last round's holders and forget ownership
     for (int i = 0; i < g_iItemCount; i++)
     {
+        if (g_iItemOwner[i] != 0)
+        {
+            RestoreHolderName(i, GetClientOfUserId(g_iItemOwner[i]));
+        }
         g_iItemOwner[i] = 0;
     }
     CreateTimer(1.0, Timer_ResolveItems);

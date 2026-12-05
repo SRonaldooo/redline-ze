@@ -13,7 +13,7 @@ public Plugin myinfo =
     name        = "[Redline ZE] Core Infection & Round Engine",
     author      = RLZE_AUTHOR,
     description = "Redline: Zombie Escape core infection loop, Alpha Zombies, life caps, and round clock.",
-    version     = "1.3.2",
+    version     = "1.3.3",
     url         = ""
 };
 
@@ -685,8 +685,12 @@ public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, floa
         if (damagecustom == TF_CUSTOM_BACKSTAB && g_cvBackstabDamage.FloatValue > 0.0)
         {
             // Stock backstab = 2x current health as a crit; cap it so a stab is a big hit, not a kill
+            // The Spy-cicle's own value (350 + freeze) lives in rlze_classes; this plugin owns every other knife
             damagetype &= ~DMG_CRIT;
-            damage = g_cvBackstabDamage.FloatValue;
+            if (!IsSpycicle(weapon))
+            {
+                damage = g_cvBackstabDamage.FloatValue;
+            }
             return Plugin_Changed;
         }
 
@@ -775,6 +779,13 @@ public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, floa
 
 // Taunt kills that should kill outright. The Soldier Kamikaze (TF_CUSTOM_TAUNT_GRENADE) is left out on
 // purpose: it only deals its normal damage.
+bool IsSpycicle(int weapon)
+{
+    return weapon > MaxClients && IsValidEntity(weapon)
+        && HasEntProp(weapon, Prop_Send, "m_iItemDefinitionIndex")
+        && GetEntProp(weapon, Prop_Send, "m_iItemDefinitionIndex") == ITEM_SPYCICLE;
+}
+
 bool IsInstakillTaunt(int damagecustom)
 {
     switch (damagecustom)

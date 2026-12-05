@@ -3,7 +3,7 @@
 #endif
 #define _redline_ze_included
 
-#define RLZE_VERSION        "1.3.2"
+#define RLZE_VERSION        "1.3.3"
 #define RLZE_AUTHOR         "QuickStick"
 #define RLZE_CHAT_TAG       "\x07FF3B3B[Redline]\x07EBEBEB"
 
