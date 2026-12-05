@@ -141,7 +141,7 @@ Each module auto-generates its own `.cfg` file inside `tf/cfg/sourcemod/` on fir
 | `sm_rlze_flashlight_range` | `950.0` | Maximum beam endpoint distance in Hammer units. |
 | `sm_rlze_stage_autowin` | `1` | Enable the 6.5-second BLU stage-win fallback after a recognized stage-clear banner. |
 | `sm_rlze_block_voice_subtitles` | `1` | Hide `(Voice) Player: MEDIC!` subtitles while keeping voice audio. |
-| `sm_rlze_hide_chat_triggers` | `1` | Hide public `!command` and `/command` trigger text while commands still run. |
+| `sm_rlze_hide_chat_triggers` | `1` | Hide silent `/command` trigger text while commands still run. Public `!commands` (e.g. `!rtv`, `!nominate`) stay visible. |
 
 ### `redline_ze_combat.cfg`
 | ConVar | Default | Description |

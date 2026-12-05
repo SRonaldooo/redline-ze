@@ -85,7 +85,7 @@ public void OnPluginStart()
     g_cvFlashlightRange     = CreateConVar("sm_rlze_flashlight_range", "950.0", "Maximum reach of the personal flashlight beam in Hammer units.", _, true, 250.0, true, 2000.0);
     g_cvStageAutoWin        = CreateConVar("sm_rlze_stage_autowin", "1", "Award fallback BLU win 6.5s after 'STAGE BEATEN' if the round has not ended yet.", _, true, 0.0, true, 1.0);
     g_cvBlockVoiceSubtitles = CreateConVar("sm_rlze_block_voice_subtitles", "1", "Hide TF2 VoiceSubtitle text while preserving voice audio.", _, true, 0.0, true, 1.0);
-    g_cvHideChatTriggers    = CreateConVar("sm_rlze_hide_chat_triggers", "1", "Hide public !command and /command chat trigger text.", _, true, 0.0, true, 1.0);
+    g_cvHideChatTriggers    = CreateConVar("sm_rlze_hide_chat_triggers", "1", "Hide /command (silent trigger) chat text. !commands stay visible.", _, true, 0.0, true, 1.0);
 
     AutoExecConfig(true, "redline_ze_mapbridge");
 
@@ -173,7 +173,7 @@ public Action Hook_SayText2(UserMsg msg_id, BfRead msg, const int[] players, int
 
     if (client >= 0 && client <= MaxClients && chat >= 0
         && (messageName[0] != '\0' || param1[0] != '\0')
-        && (param2[0] == '!' || param2[0] == '/'))
+        && param2[0] == '/')
     {
         return Plugin_Handled;
     }
