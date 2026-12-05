@@ -449,29 +449,44 @@ public void Frame_ApplyZombieLoadout(int userid)
 
     SetEntProp(client, Prop_Send, "m_CollisionGroup", COLLISION_GROUP_PLAYER);
 
-    TF2_RemoveWeaponSlot(client, TFWeaponSlot_Primary);
-    TF2_RemoveWeaponSlot(client, TFWeaponSlot_Secondary);
-    TF2_RemoveWeaponSlot(client, TFWeaponSlot_Grenade);
-    TF2_RemoveWeaponSlot(client, TFWeaponSlot_Building);
-    TF2_RemoveWeaponSlot(client, TFWeaponSlot_Item1);
-    TF2_RemoveWeaponSlot(client, TFWeaponSlot_Item2);
-
-    // Spy watch lives in the PDA slot; retain Stock Invis Watch and Dead Ringer,
-    // but never retain Cloak and Dagger (item definition 60).
+    // Find the Spy's actual invisibility weapon slot rather than assuming a
+    // loadout-slot alias. Keep Stock Invis Watch / Dead Ringer, but not C&D (60).
+    int spyWatchSlot = -1;
     if (TF2_GetPlayerClass(client) == TFClass_Spy)
     {
-        int spyWatch = GetPlayerWeaponSlot(client, TFWeaponSlot_PDA);
-        bool keepWatch = spyWatch > MaxClients && IsValidEntity(spyWatch)
-            && HasEntProp(spyWatch, Prop_Send, "m_iItemDefinitionIndex")
-            && GetEntProp(spyWatch, Prop_Send, "m_iItemDefinitionIndex") != 60;
-        if (!keepWatch)
+        for (int slot = 0; slot <= 7; slot++)
         {
-            TF2_RemoveWeaponSlot(client, TFWeaponSlot_PDA);
+            int weapon = GetPlayerWeaponSlot(client, slot);
+            if (weapon <= MaxClients || !IsValidEntity(weapon))
+            {
+                continue;
+            }
+
+            char classname[BUF_MED];
+            GetEntityClassname(weapon, classname, sizeof(classname));
+            if (StrContains(classname, "tf_weapon_invis", false) == 0)
+            {
+                if (HasEntProp(weapon, Prop_Send, "m_iItemDefinitionIndex")
+                    && GetEntProp(weapon, Prop_Send, "m_iItemDefinitionIndex") != 60)
+                {
+                    spyWatchSlot = slot;
+                }
+                break;
+            }
         }
     }
-    else
+
+    // Keep melee for every Zombie and the permitted invisibility watch for Spies.
+    for (int slot = 0; slot <= 7; slot++)
     {
-        TF2_RemoveWeaponSlot(client, TFWeaponSlot_PDA);
+        if (slot == TFWeaponSlot_Melee || slot == spyWatchSlot)
+        {
+            continue;
+        }
+        if (GetPlayerWeaponSlot(client, slot) != -1)
+        {
+            TF2_RemoveWeaponSlot(client, slot);
+        }
     }
 
     StripZombieWearableShields(client);
