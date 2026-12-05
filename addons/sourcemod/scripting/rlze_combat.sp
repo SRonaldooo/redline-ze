@@ -13,7 +13,7 @@ public Plugin myinfo =
     name        = "[Redline ZE] Combat, Knockback & Movement Physics",
     author      = RLZE_AUTHOR,
     description = "Redline ZE knockback scaling, Scout Atomizer jump cap, CS:S ladder movement, stun immunity, blast nerf, and infinite ammo.",
-    version     = "1.3.0",
+    version     = "1.3.1",
     url         = "https://github.com/SRonaldooo/redline-ze"
 };
 
