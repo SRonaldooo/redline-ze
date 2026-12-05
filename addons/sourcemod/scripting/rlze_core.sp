@@ -31,6 +31,8 @@ ConVar g_cvBackstabDamage;
 ConVar g_cvTauntInstakill;
 ConVar g_cvWorldWipeWin;
 ConVar g_cvZombieHeavyFood;
+ConVar g_cvBlockZombieSuicide;
+ConVar g_cvAlphaReplace;
 
 GlobalForward g_fwdFirstInfection;
 GlobalForward g_fwdPlayerInfected;
@@ -101,6 +103,9 @@ public void OnPluginStart()
     g_cvWorldWipeWin      = CreateConVar("sm_rlze_world_wipe_win", "1", "Survivors win when every Zombie is dead at once after a map hazard kill (e.g. the finale nuke).", _, true, 0.0, true, 1.0);
     g_cvZombieHeavyFood   = CreateConVar("sm_rlze_zombie_heavy_food", "1", "Zombie Heavies keep their lunchbox secondary (Sandvich, Dalokohs, Steak...).", _, true, 0.0, true, 1.0);
 
+    g_cvBlockZombieSuicide = CreateConVar("sm_rlze_block_zombie_suicide", "1", "After the outbreak, block kill / explode / spectate for Zombies (0 = off, 1 = Alpha Zombies only, 2 = all Zombies).", _, true, 0.0, true, 2.0);
+    g_cvAlphaReplace      = CreateConVar("sm_rlze_alpha_replace", "1", "If the last Zombie leaves (disconnect / spectate) a random Survivor becomes a new Alpha instead of handing the Survivors the round.", _, true, 0.0, true, 1.0);
+
     AutoExecConfig(true, "redline_ze_core");
     UpdateMapEligibility();
 
@@ -114,6 +119,9 @@ public void OnPluginStart()
 
     AddCommandListener(Command_JoinTeam, "jointeam");
     AddCommandListener(Command_JoinTeam, "autoteam");
+    AddCommandListener(Command_ZombieSuicide, "kill");
+    AddCommandListener(Command_ZombieSuicide, "explode");
+    AddCommandListener(Command_ZombieSuicide, "spectate");
 
     RegAdminCmd("sm_rlze_infect", AdminCmd_ForceInfect, ADMFLAG_SLAY, "sm_rlze_infect <#userid|name> [alpha 0/1] - Force infect a player.");
 
@@ -165,13 +173,100 @@ public void OnClientPutInServer(int client)
 
 public void OnClientDisconnect(int client)
 {
+    bool wasActiveZombie = g_bIsZombie[client] && !g_bOutOfLives[client];
     ResetClientState(client);
     g_bWasAlphaLastRound[client] = false;
 
     if (g_bRoundActive && g_bFirstInfectionDone)
     {
+        // Queued before the win check so a replacement Alpha exists by the time it runs
+        if (wasActiveZombie)
+        {
+            RequestFrame(Frame_ReplaceMissingZombies, client);
+        }
         RequestFrame(Frame_CheckWinConditions);
     }
+}
+
+bool IsZombieLeaveBlocked(int client)
+{
+    if (!IsModEnabled() || !g_bRoundActive || !g_bFirstInfectionDone
+        || client <= 0 || !IsClientInGame(client) || !g_bIsZombie[client] || g_bOutOfLives[client])
+    {
+        return false;
+    }
+
+    int mode = g_cvBlockZombieSuicide.IntValue;
+    return (mode == 2 || (mode == 1 && g_bIsAlpha[client]));
+}
+
+// ZR-style suicide intercept: an Alpha burning its lives with kill / explode (or ducking into
+// spectator) would otherwise hand the Survivors the round.
+public Action Command_ZombieSuicide(int client, const char[] command, int argc)
+{
+    if (IsZombieLeaveBlocked(client))
+    {
+        PrintToChat(client, "%s \x07FF4040%s can't use that during the round.", RLZE_CHAT_TAG,
+            g_bIsAlpha[client] ? "Alpha Zombies" : "Zombies");
+        return Plugin_Handled;
+    }
+
+    if (StrEqual(command, "spectate", false))
+    {
+        QueueZombieReplacement(client);
+    }
+    return Plugin_Continue;
+}
+
+void QueueZombieReplacement(int client)
+{
+    if (IsModEnabled() && g_bRoundActive && g_bFirstInfectionDone
+        && client > 0 && g_bIsZombie[client] && !g_bOutOfLives[client])
+    {
+        RequestFrame(Frame_ReplaceMissingZombies, client);
+    }
+}
+
+// The last active Zombie left (disconnect / spectator) rather than being beaten: pick a new Alpha
+// from the living Survivors so the round carries on. `leaver` is skipped: a disconnecting client
+// can still read as in-game on RED for a frame.
+public void Frame_ReplaceMissingZombies(int leaver)
+{
+    if (!g_cvAlphaReplace.BoolValue || !IsModEnabled() || !g_bRoundActive || !g_bFirstInfectionDone)
+    {
+        return;
+    }
+
+    int humans[MAXPLAYERS + 1];
+    int humanCount = 0;
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (i == leaver || !IsClientInGame(i))
+        {
+            continue;
+        }
+
+        TFTeam team = TF2_GetClientTeam(i);
+        if (team == TFTeam_Red && !g_bOutOfLives[i])
+        {
+            return; // a Zombie is still in play
+        }
+        if (team == TFTeam_Blue && IsPlayerAlive(i) && !g_bIsZombie[i])
+        {
+            humans[humanCount++] = i;
+        }
+    }
+
+    // A lone Survivor keeps the win
+    if (humanCount < 2)
+    {
+        return;
+    }
+
+    int chosen = humans[GetRandomInt(0, humanCount - 1)];
+    g_bWasAlphaLastRound[chosen] = true;
+    PrintToChatAll("%s \x07FF4040The last Zombie left! \x0766CCFF%N \x07EBEBEBbecomes the new Alpha.", RLZE_CHAT_TAG, chosen);
+    InfectPlayer(chosen, 0, true, humanCount);
 }
 
 void ResetClientState(int client)
@@ -1100,6 +1195,13 @@ public Action Command_JoinTeam(int client, const char[] command, int argc)
 
     if (StrEqual(arg, "spectate", false))
     {
+        if (IsZombieLeaveBlocked(client))
+        {
+            PrintToChat(client, "%s \x07FF4040%s can't switch to spectator during the round.", RLZE_CHAT_TAG,
+                g_bIsAlpha[client] ? "Alpha Zombies" : "Zombies");
+            return Plugin_Handled;
+        }
+        QueueZombieReplacement(client);
         return Plugin_Continue;
     }
 
@@ -1120,12 +1222,13 @@ public Action Command_JoinTeam(int client, const char[] command, int argc)
         return Plugin_Handled;
     }
 
+    // An existing Zombie keeps its Alpha status and HP (jointeam must not shed the Alpha suicide block)
     bool wasZombieBefore = g_bIsZombie[client];
-    g_bIsZombie[client] = true;
-    g_bIsAlpha[client] = false;
-    g_iZombieMaxHP[client] = g_cvZombieHP.IntValue;
     if (!wasZombieBefore)
     {
+        g_bIsZombie[client] = true;
+        g_bIsAlpha[client] = false;
+        g_iZombieMaxHP[client] = g_cvZombieHP.IntValue;
         FireInfectedForward(client, 0, false);
     }
     if (current != TFTeam_Red)
