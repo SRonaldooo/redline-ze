@@ -3,7 +3,7 @@
 [![Build & Package](https://github.com/SRonaldooo/redline-ze/actions/workflows/build.yml/badge.svg)](https://github.com/SRonaldooo/redline-ze/actions)
 [![SourceMod 1.12+](https://img.shields.io/badge/SourceMod-1.12%2B%20(64--bit)-orange)](https://www.sourcemod.net/)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Release-v1.2.0-brightgreen)](https://github.com/SRonaldooo/redline-ze/releases)
+[![Version](https://img.shields.io/badge/Release-v1.3.0-brightgreen)](https://github.com/SRonaldooo/redline-ze/releases)
 
 **Redline: Zombie Escape (`Redline ZE`)** is a modular, modern 64-bit SourceMod plugin suite for **Team Fortress 2 Zombie Escape (`ze_*`)** dedicated servers, authored by **QuickStick**.
 
@@ -17,12 +17,27 @@ Redline ZE is split into four independent plugins communicating through a lightw
 
 | Plugin | File | Core Responsibilities |
 |---|---|---|
-| **Core Engine** | `rlze_core.smx` | Auto-detects `ze_*` maps (stays dormant on standard TF2 maps), manages pre-round Outbreak countdowns, scales **RED Alpha Zombie** boss HP, teleports infected hosts to RED cages, enforces melee infection & life caps, and locks/reuses the `30:00` round clock. |
-| **Map Bridge** | `rlze_mapbridge.smx` | Loads **per-map KeyValues profiles** (switch exclusions, boss counters/breakables and ConVar overrides), unlocks default TF2 **`E` (`MEDIC!`) & `+use`** on map switches, spawns **3D Green `env_sprite` glow orbs**, highlights shootable breakables **Yellow** with boss HP hints, renders up to **3 live `⏱` HUD countdowns**, provides an **owner-only dynamic flashlight**, and adds a **solo/stuck-Zombie stage-win fallback**. |
-| **Combat & Physics** | `rlze_combat.smx` | Replaces erratic vanilla TF2 air-launches with custom horizontal knockback, enforces the **Scout Atomizer exact double-jump** rule, adds universal **CS:S `func_ladder` climbing**, Medic syringe slow-stuns, blast-jump scaling, and infinite reserve ammo. |
-| **Class Kits & Leader** | `rlze_classes.smx` | Equips Engineers with fast Mini-Sentries + passive metal regen, gives Spies Sapper **Cyan Freeze Tripmines** + Spy-cicle backstab freezes, provides Zombie target ESP, and powers the democratic **`!vl` Tactical Leader** 3D beacon system. |
+| **Core Engine** | `rlze_core.smx` | Manages setup respawns and strict Outbreak team assignment, applies uniform player scale, prevents Human HP carryover, uses lethal-threshold melee infection, preserves Demoknight shields and Spy invis watches, and manages the round clock. |
+| **Map Bridge** | `rlze_mapbridge.smx` | Loads per-map profiles, handles **E / +use switches**, glows and boss HUD, provides owner-only flashlights and stage auto-win, and suppresses **VoiceSubtitle** and public `!command` / `/command` chat text without disabling the commands or voice audio. |
+| **Combat & Physics** | `rlze_combat.smx` | Adds stronger knockback and oncoming-momentum arrest, syringe pin-stalls, faster ladder climbing/strafe, Sniper melee wall-climb, Human Pyro airblast cooldown, fall-damage reduction, Atomizer limits, and infinite ammo. |
+| **Class Kits & Leader** | `rlze_classes.smx` | Adds Jumper/Jetpack bans, faster Spy cloak drain and Cloak-and-Dagger blocking, builder-only Human Engineer teleporters, existing Engineer/Spy kits, Zombie ESP, and an **8-second Tactical Leader beacon cooldown**. |
 
 ---
+
+## ✨ What's New in `v1.3.0`
+
+The 15-player playtest overhaul focuses on more consistent infection, stronger Survivor counterplay, and reducing public/server-side spam.
+
+* **Setup Respawns & Outbreak Enforcement (`rlze_core`):** Players who die during setup respawn after `0.15s` on BLU. When Outbreak triggers, only players alive on BLU at that instant remain eligible Survivors; players already dead, joining late, or otherwise not part of that Survivor snapshot are converted to RED and equipped as Zombies.
+* **Human HP Reset & Uniform Scale (`rlze_core`):** Clears zombie max-HP tracking before regenerating Humans and restores class base health. `sm_rlze_player_scale` defaults to `0.78` and is applied after spawn/regeneration to all active players.
+* **Solid Player Collision & Teammate Push Control (`rlze_core`):** Stops forcing the debris-trigger collision group. Players remain in the normal player collision group; `tf_avoidteammates 1` and `tf_avoidteammates_pushaway 0` prevent teammate shove behavior while preserving enemy collisions.
+* **Lethal-Threshold Infection (`rlze_core`):** Zombie melee damage is capped by class (Scout `50`, other classes `65–85`), and only a hit that would be lethal converts a Survivor in place. Normal Zombie melee random crits are stripped; a Demoman actively charging keeps shield-charge crit behavior, capped at `95`. Uber and Bonk conditions block Zombie melee damage and infection.
+* **Zombie Loadout Exceptions (`rlze_core`):** Demomen keep their shield wearable, and Zombie Spies keep Stock Invis Watch or Dead Ringer. Cloak and Dagger is not retained.
+* **Knockback & Syringe Pin-Stall (`rlze_combat`):** Default knockback increases to `6.5`, horizontal speed cap to `780 HU/s`, and grounded lift to `165 HU/s`. Counter-momentum correction helps arrest Zombies rushing directly toward Survivors. Syringe hits damp horizontal movement to `15%` and refresh a `0.35s` `75%` slow every `0.25s`.
+* **Movement & Class Counterplay (`rlze_combat`):** Ladder speed defaults to `310 HU/s`, with `190 HU/s` left/right ladder strafe. Human Snipers can wall-climb by melee-swinging toward a surface within `75 HU`. Human Pyro airblasts have a configurable `3.5s` cooldown, and Human fall damage is reduced to `25%` while Zombies take none.
+* **Class Item & Teleporter Rules (`rlze_classes`):** Rocket Jumper, Sticky Jumper and Thermal Thruster are removed on spawn/inventory application. Cloak and Dagger is prevented from cloaking; Human and Zombie Spy cloak meter drains an additional `12%` per second. With `sm_rlze_personal_teleporters 1`, only the living Human Engineer who built a teleporter can use it.
+* **Tactical Leader Cooldown (`rlze_classes`):** Beacon and voice-command callouts are limited by an `8s` per-Leader cooldown.
+* **Chat/Voice Noise Reduction (`rlze_mapbridge`):** `sm_rlze_block_voice_subtitles 1` blocks TF2 voice subtitle messages while preserving voice audio. `sm_rlze_hide_chat_triggers 1` hides public `!` and `/` command trigger messages while allowing the commands to execute.
 
 ## ✨ What's New in `v1.2.0`
 
@@ -48,7 +63,9 @@ Includes the v1.1.3 flashlight and stage-win features, plus the new data-driven 
 | **`F` (`+inspect_server`)**, `!fl`, `!flashlight`, or `impulse 100` | All human players | Toggle a personal dynamic flashlight; its light entity is transmitted only to its owner |
 | **Shoot Yellow Props** | BLU Survivors | Damage shootable vents, barricades & boss cores (displays live remaining HP) |
 | **Equip The Atomizer** | BLU Scout | Unlocks **1 mid-air jump** (exact double-jump; stock Scout is single-jump only) |
-| **Hold `W` / `S` near a ladder** | All players | Climb CS:S `func_ladder` volumes at up to `220 HU/s`; press `Space` to jump off |
+| **Hold `W` / `S` near a ladder** | All players | Climb CS:S `func_ladder` volumes at up to `310 HU/s`, strafe with `A` / `D`, and press `Space` to jump off |
+| **Human Sniper melee swing at a wall** | BLU Sniper | Launch upward when a surface is detected within `75 HU` |
+| **Human Pyro airblast** | BLU Pyro | One airblast every `sm_rlze_airblast_cooldown` seconds |
 | **Build Sentry (Stock Wrench)** | BLU Engineer | Deploys rapid **Mini-Sentry** + passive `+10` metal regeneration |
 | **Hold Sapper + `R` / `M1`** | BLU Spy | Plant a **Cyan Freeze Tripmine** to slow/freeze chasing Zombies |
 | **`!vl` / `/vl`** | All Players | Vote to elect a **Tactical Leader** for the current round |
@@ -91,6 +108,11 @@ cd C:\tf2server\tf\addons\sourcemod\scripting
 
 Each module auto-generates its own `.cfg` file inside `tf/cfg/sourcemod/` on first boot:
 
+### `redline_ze_core.cfg`
+| ConVar | Default | Description |
+|---|---:|---|
+| `sm_rlze_player_scale` | `0.78` | Uniform player model/collision hull scale, applied on spawn. |
+
 ### `redline_ze_mapbridge.cfg`
 | ConVar | Default | Description |
 |---|---|---|
@@ -101,20 +123,33 @@ Each module auto-generates its own `.cfg` file inside `tf/cfg/sourcemod/` on fir
 | `sm_rlze_flashlight` | `1` | Enable the personal `F` / `!fl` / `!flashlight` / `impulse 100` dynamic flashlight. |
 | `sm_rlze_flashlight_range` | `950.0` | Maximum beam endpoint distance in Hammer units. |
 | `sm_rlze_stage_autowin` | `1` | Enable the 6.5-second BLU stage-win fallback after a recognized stage-clear banner. |
+| `sm_rlze_block_voice_subtitles` | `1` | Hide `(Voice) Player: MEDIC!` subtitles while keeping voice audio. |
+| `sm_rlze_hide_chat_triggers` | `1` | Hide public `!command` and `/command` trigger text while commands still run. |
 
 ### `redline_ze_combat.cfg`
 | ConVar | Default | Description |
 |---|---|---|
-| `sm_rlze_kb_scale` | `3.6` | Base Zombie horizontal knockback multiplier per damage point. |
+| `sm_rlze_kb_scale` | `6.5` | Base Zombie horizontal knockback multiplier per damage point. |
 | `sm_rlze_kb_heavy_mult` | `0.50` | Knockback multiplier on Zombie Heavy (`0.50` = `50%` resistance). |
 | `sm_rlze_kb_sentry_mult` | `0.35` | Sentry Gun knockback multiplier to prevent pinning Zombies to ceilings. |
-| `sm_rlze_kb_max_speed` | `520.0` | Maximum horizontal knockback speed (`HU/s`) applied to Zombies. |
-| `sm_rlze_kb_upward_lift` | `95.0` | Slight upward lift applied when knocking back grounded Zombies. |
+| `sm_rlze_kb_max_speed` | `780.0` | Maximum horizontal knockback speed (`HU/s`) applied to Zombies. |
+| `sm_rlze_kb_upward_lift` | `165.0` | Slight upward lift applied when knocking back grounded Zombies. |
 | `sm_rlze_blastjump_scale` | `0.55` | Multiplier on Survivor rocket/sticky jump impulse to prevent stage skips. |
-| `sm_rlze_stun_grace` | `3.5` | Seconds of stun immunity granted after a Zombie is syringe slow-stunned. |
 | `sm_rlze_infinite_ammo` | `1` | Automatically refill Survivor primary & secondary reserve ammo every second. |
 | `sm_rlze_scout_atomizer_jump` | `1` | Restrict Scout mid-air jump to an exact double-jump only with **The Atomizer**. |
 | `sm_rlze_ladders` | `1` | Enable CS:S `func_ladder` climbing and ladder jump-off movement. |
+| `sm_rlze_ladder_speed` | `310.0` | Vertical climbing speed in Hammer units per second. |
+| `sm_rlze_ladder_strafe` | `190.0` | Horizontal left/right speed while attached to ladders. |
+| `sm_rlze_sniper_climb` | `1` | Enable Human Sniper melee wall-climb. |
+| `sm_rlze_airblast_cooldown` | `3.5` | Minimum seconds between Human Pyro airblasts. |
+| `sm_rlze_falldamage_scale` | `0.25` | Human fall-damage multiplier; Zombies take no fall damage. |
+
+### `redline_ze_classes.cfg`
+| ConVar | Default | Description |
+|---|---:|---|
+| `sm_rlze_cloak_drain_rate` | `12.0` | Extra Spy cloak meter drained per second for both teams. |
+| `sm_rlze_personal_teleporters` | `1` | Restrict teleporter use to its living Human Engineer builder. |
+| `sm_rlze_leader_cooldown` | `8.0` | Seconds between Tactical Leader voice/beacon callouts. |
 
 ### 🗺️ Data-Driven Map Profiles
 
