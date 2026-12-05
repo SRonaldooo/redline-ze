@@ -180,7 +180,9 @@ Each module auto-generates its own `.cfg` file inside `tf/cfg/sourcemod/` on fir
 | `sm_rlze_kb_upward_lift` | `165.0` | Slight upward lift applied when knocking back grounded Zombies. |
 | `sm_rlze_kb_approach_brake` | `1.0` | Share of a Zombie's run toward the shooter cancelled on each hit (`1.0` = full stop, `0` = none). |
 | `sm_rlze_kamikaze_kb_scale` | `0.25` | Knockback multiplier for the Kamikaze (grenade) taunt explosion. |
-| `sm_rlze_blastjump_scale` | `0.55` | Multiplier on Survivor rocket/sticky jump impulse to prevent stage skips (also during waiting-for-players). |
+| `sm_rlze_blastjump_scale` | `0.40` | Multiplier on Survivor rocket/sticky jump impulse to prevent stage skips (also during waiting-for-players). |
+| `sm_rlze_blastjump_selfdmg_floor` | `60` | Max HP a Survivor loses from a rocket/sticky jump off the floor (`0` = stock). |
+| `sm_rlze_blastjump_selfdmg_wall` | `30` | Max HP a Survivor loses from a rocket/sticky jump off a wall or ceiling (`0` = stock). |
 | `sm_rlze_infinite_ammo` | `1` | Automatically refill Survivor primary & secondary reserve ammo every second. |
 | `sm_rlze_scout_atomizer_jump` | `1` | Restrict Scout mid-air jump to an exact double-jump only with **The Atomizer**. |
 | `sm_rlze_ladders` | `1` | Enable CS:S `func_ladder` climbing and ladder jump-off movement. |

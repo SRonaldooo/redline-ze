@@ -23,6 +23,8 @@ ConVar g_cvKbSentryMult;
 ConVar g_cvKbMaxHoriz;
 ConVar g_cvKbUpwardLift;
 ConVar g_cvBlastJumpScale;
+ConVar g_cvBlastSelfDmgFloor;
+ConVar g_cvBlastSelfDmgWall;
 ConVar g_cvInfiniteAmmo;
 ConVar g_cvScoutAtomizerOnly;
 ConVar g_cvLadders;
@@ -56,6 +58,8 @@ float g_flScoutSpeedAttr[MAXPLAYERS + 1];   // "move speed bonus" value we put o
 
 float g_flPreDamageVel[MAXPLAYERS + 1][VEC3_LEN];
 bool  g_bBlastJumpPending[MAXPLAYERS + 1];
+int   g_iBlastPreHealth[MAXPLAYERS + 1];
+float g_flBlastDmgCap[MAXPLAYERS + 1];
 ConVar g_cvKamikazeKbScale;
 ConVar g_cvKbApproachBrake;
 ConVar g_cvLadderBrushName;
@@ -79,7 +83,9 @@ public void OnPluginStart()
     g_cvKbSentryMult      = CreateConVar("sm_rlze_kb_sentry_mult", "0.35", "Knockback multiplier for Sentry Guns to prevent sky-launches.", _, true, 0.05, true, 2.0);
     g_cvKbMaxHoriz        = CreateConVar("sm_rlze_kb_max_speed", "950.0", "Maximum horizontal knockback speed on Zombies.", _, true, 150.0, true, 1200.0);
     g_cvKbUpwardLift      = CreateConVar("sm_rlze_kb_upward_lift", "165.0", "Small upward lift when knocking back grounded Zombies.", _, true, 0.0, true, 350.0);
-    g_cvBlastJumpScale    = CreateConVar("sm_rlze_blastjump_scale", "0.55", "Multiplier applied to Survivor rocket/sticky jump impulse.", _, true, 0.1, true, 1.0);
+    g_cvBlastJumpScale    = CreateConVar("sm_rlze_blastjump_scale", "0.40", "Multiplier applied to Survivor rocket/sticky jump impulse.", _, true, 0.1, true, 1.0);
+    g_cvBlastSelfDmgFloor = CreateConVar("sm_rlze_blastjump_selfdmg_floor", "60", "Max self-damage of a Survivor rocket/sticky jump off the floor (explosion below the player). 0 = stock.", _, true, 0.0, true, 500.0);
+    g_cvBlastSelfDmgWall  = CreateConVar("sm_rlze_blastjump_selfdmg_wall", "30", "Max self-damage of a Survivor rocket/sticky jump off a wall or ceiling. 0 = stock.", _, true, 0.0, true, 500.0);
     g_cvInfiniteAmmo      = CreateConVar("sm_rlze_infinite_ammo", "1", "Refill Survivor primary and secondary reserve ammo.", _, true, 0.0, true, 1.0);
     g_cvScoutAtomizerOnly = CreateConVar("sm_rlze_scout_atomizer_jump", "1", "Restrict Scout air-jump unless The Atomizer is equipped.", _, true, 0.0, true, 1.0);
     g_cvLadders           = CreateConVar("sm_rlze_ladders", "1", "Enable CS:S func_ladder climbing movement.", _, true, 0.0, true, 1.0);
@@ -1006,6 +1012,27 @@ public bool TraceFilter_WorldOnly(int entity, int contentsMask, any data)
     return false;
 }
 
+// Floor jump = the explosion is mostly below the player's center; anything else is a wall/ceiling jump.
+bool IsFloorBlast(int client, const float blastPos[VEC3_LEN])
+{
+    float mins[VEC3_LEN];
+    float maxs[VEC3_LEN];
+    float center[VEC3_LEN];
+    GetClientAbsOrigin(client, center);
+    GetClientMins(client, mins);
+    GetClientMaxs(client, maxs);
+    center[AXIS_Z] += (mins[AXIS_Z] + maxs[AXIS_Z]) * 0.5;
+
+    float dir[VEC3_LEN];
+    SubtractVectors(center, blastPos, dir);
+    if (GetVectorLength(dir) < 1.0)
+    {
+        return true;
+    }
+    NormalizeVector(dir, dir);
+    return dir[AXIS_Z] > 0.6;
+}
+
 bool IsSurvivorSafe(int client)
 {
     return !(LibraryExists("redline_ze") && RLZE_IsPlayerZombie(client));
@@ -1024,6 +1051,11 @@ public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, floa
     {
         GetEntPropVector(victim, Prop_Data, "m_vecVelocity", g_flPreDamageVel[victim]);
         g_bBlastJumpPending[victim] = true;
+
+        // Self-damage is capped by refunding health after the hit (see Post), so TF2's own
+        // self-damage reduction and the jump push stay stock before our impulse scale.
+        g_iBlastPreHealth[victim] = GetClientHealth(victim);
+        g_flBlastDmgCap[victim] = IsFloorBlast(victim, damagePosition) ? g_cvBlastSelfDmgFloor.FloatValue : g_cvBlastSelfDmgWall.FloatValue;
         return Plugin_Continue;
     }
 
@@ -1075,6 +1107,13 @@ public void OnClientTakeDamagePost(int victim, int attacker, int inflictor, floa
         scaledVel[AXIS_Z] = g_flPreDamageVel[victim][AXIS_Z] + (postVel[AXIS_Z] - g_flPreDamageVel[victim][AXIS_Z]) * scale;
 
         TeleportEntity(victim, NULL_VECTOR, NULL_VECTOR, scaledVel);
+
+        int cap = RoundToCeil(g_flBlastDmgCap[victim]);
+        int lost = g_iBlastPreHealth[victim] - GetClientHealth(victim);
+        if (cap > 0 && lost > cap)
+        {
+            SetEntityHealth(victim, g_iBlastPreHealth[victim] - cap);
+        }
         return;
     }
     g_bBlastJumpPending[victim] = false;
