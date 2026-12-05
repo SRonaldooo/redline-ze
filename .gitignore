@@ -22,3 +22,7 @@ Thumbs.db
 *~
 .vscode/
 .idea/
+
+# Compiled plugins and map sources
+*.smx
+*.vmf
