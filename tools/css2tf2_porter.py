@@ -295,6 +295,7 @@ class PortReport:
     setup_candidates: list[tuple[int, str]] = field(default_factory=list)
     packed_files: int = 0
     hdr_cubemap_aliases: int = 0
+    unshadowed_files: int = 0
 
 
 def lift_origin(origin_str: str, z_lift: float) -> str:
@@ -717,6 +718,45 @@ class AssetSource:
         return None
 
 
+class VpkSet:
+    """Read-only lookup over several *_dir.vpk files (first match wins)."""
+
+    def __init__(self, dir_vpks: list[Path]) -> None:
+        self.paks = []
+        self.index: dict[str, tuple[int, str]] = {}
+        if vpk is None:
+            return
+        for f in dir_vpks:
+            pak = vpk.open(str(f))
+            n = len(self.paks)
+            self.paks.append(pak)
+            for p in pak:
+                self.index.setdefault(norm_asset_path(p), (n, p))
+
+    def __contains__(self, rel_path: str) -> bool:
+        return norm_asset_path(rel_path) in self.index
+
+    def read(self, rel_path: str) -> bytes | None:
+        hit = self.index.get(norm_asset_path(rel_path))
+        if not hit:
+            return None
+        try:
+            return self.paks[hit[0]][hit[1]].read()
+        except OSError:
+            # Dedicated servers ship VPK indexes without every numbered archive
+            return None
+
+
+def load_shadow_sources(tf2_root: Path | None) -> tuple[VpkSet | None, VpkSet | None]:
+    """TF2's own tf/ VPKs and the hl2/ VPKs CS:S also mounts. A name present in both with
+    different content means TF2 would swap in its own version (e.g. TF2-styled concrete)."""
+    if not tf2_root or vpk is None:
+        return None, None
+    tf = VpkSet(sorted((tf2_root / "tf").glob("*_dir.vpk")))
+    hl2 = VpkSet(sorted((tf2_root / "hl2").glob("*_dir.vpk")))
+    return tf, hl2
+
+
 def collect_entity_assets(entities: list[KVList]) -> tuple[set[str], set[str], set[str]]:
     models, mats, sounds = set(), set(), set()
     sound_keys = {"message", "noise1", "noise2", "startclosesound", "closesound", "movesound", "stopsound"}
@@ -768,7 +808,14 @@ def collect_entity_assets(entities: list[KVList]) -> tuple[set[str], set[str], s
     return models, mats, sounds
 
 
-def pack_missing_assets(bsp: BSPFile, entities: list[KVList], css_assets: AssetSource, report: PortReport) -> None:
+def pack_missing_assets(
+    bsp: BSPFile,
+    entities: list[KVList],
+    css_assets: AssetSource,
+    report: PortReport,
+    tf_vpks: VpkSet | None = None,
+    hl2_vpks: VpkSet | None = None,
+) -> None:
     existing: dict[str, bytes] = {}
     raw_pak = bsp.lumps[LUMP_PAKFILE].data
     if raw_pak:
@@ -798,7 +845,19 @@ def pack_missing_assets(bsp: BSPFile, entities: list[KVList], css_assets: AssetS
             existing[p] = blob
             report.packed_files += 1
             return blob
-        return None
+        if hl2_vpks is None:
+            return None
+        # CS:S would load this from hl2/. If TF2's tf/ has a different file of the same name,
+        # pack the HL2 one so the map keeps its CS:S look; otherwise hand back the HL2 bytes so
+        # a material's textures still get checked.
+        hl2_blob = hl2_vpks.read(p)
+        if hl2_blob is None:
+            return None
+        if tf_vpks is not None and p in tf_vpks and not p.startswith("materials/tools/"):
+            if tf_vpks.read(p) != hl2_blob:
+                existing[p] = hl2_blob
+                report.unshadowed_files += 1
+        return hl2_blob
 
     for mdl in all_models:
         mdl_bytes = ensure_packed(mdl)
@@ -906,6 +965,7 @@ def main() -> None:
     ap.add_argument("--scale", type=float, default=0.75, help="Player model/hull scale (default: 0.75, 0 to disable)")
     ap.add_argument("--z-lift", type=float, default=8.0, help="Spawn Z-axis lift in Hammer Units (default: 8.0)")
     ap.add_argument("--no-fall-dmg", action="store_true", help="Block fall damage map-wide via filter_damage_type")
+    ap.add_argument("--tf2-root", type=Path, help="TF2 server root (contains tf/ and hl2/): pack HL2 assets that TF2 overrides with its own version")
     args = ap.parse_args()
 
     out_bsp = args.output_bsp or args.input_bsp.with_name(f"{args.input_bsp.stem}_tf2.bsp")
@@ -926,7 +986,8 @@ def main() -> None:
     bsp.lumps[LUMP_ENTITIES].data = serialize_entities(entities)
 
     css_source = AssetSource(args.css_assets)
-    pack_missing_assets(bsp, entities, css_source, report)
+    tf_vpks, hl2_vpks = load_shadow_sources(args.tf2_root)
+    pack_missing_assets(bsp, entities, css_source, report, tf_vpks, hl2_vpks)
 
     bsp.save(out_bsp)
     cfg_dir = args.cfg_out or out_bsp.parent
@@ -943,6 +1004,7 @@ def main() -> None:
     print(f"    Player Scale Active   : {scale or 1.0} (logic_timer + {report.scale_triggers_created} spawn zones)")
     print(f"    Stripped CS:S Ents    : {report.stripped_entities}")
     print(f"    Packed CS:S Assets    : {report.packed_files} (+{report.hdr_cubemap_aliases} HDR cubemap aliases)")
+    print(f"    HL2 Assets Kept       : {report.unshadowed_files} (TF2 has a different file of the same name)")
     print(f"    Redline MapProfile    : {cfg_path}")
 
     print(f"    Setup Time Estimate   : {report.estimated_setup_time}s (from: {report.setup_source})")

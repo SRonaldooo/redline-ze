@@ -111,6 +111,7 @@ mkdir -p "$REPO_CFG_DIR" "$SERVER_CFG_DIR"
 "$VENV_DIR/bin/python" "$REPO_ROOT/tools/css2tf2_porter.py" "$INPUT_BSP" \
     -o "$OUT_BSP" \
     --css-assets "$CSS_VPK" \
+    --tf2-root "$(dirname "$TF2_DIR")" \
     --cfg-out "$REPO_CFG_DIR" \
     "${PORTER_ARGS[@]}"
 

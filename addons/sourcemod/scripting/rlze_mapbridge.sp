@@ -58,6 +58,8 @@ ArrayList g_hProfileCvarNames;
 ArrayList g_hProfileCvarValues;
 ArrayList g_hRestorableCvarNames;
 ArrayList g_hRestorableCvarOldVals;
+ArrayList g_hLockedCvarVals;
+bool      g_bCvarLockBusy;
 bool      g_bProfileHumanOnlyButtons = false;
 int       g_iProfileStageAutoWin     = -1;
 int       g_iActiveBossCounterHp     = 0;
@@ -106,6 +108,7 @@ public void OnPluginStart()
     g_hProfileCvarValues     = new ArrayList(ByteCountToCells(BUF_MED));
     g_hRestorableCvarNames   = new ArrayList(ByteCountToCells(BUF_MED));
     g_hRestorableCvarOldVals = new ArrayList(ByteCountToCells(BUF_MED));
+    g_hLockedCvarVals        = new ArrayList(ByteCountToCells(BUF_MED));
 
     for (int i = 0; i < MAX_EDICT_LIMIT; i++)
     {
@@ -347,8 +350,42 @@ void ApplyProfileConVars()
         cv.GetString(oldVal, sizeof(oldVal));
         g_hRestorableCvarNames.PushString(cvarName);
         g_hRestorableCvarOldVals.PushString(oldVal);
+        g_hLockedCvarVals.PushString(newVal);
         cv.SetString(newVal);
+        cv.AddChangeHook(OnProfileCvarChanged);
     }
+}
+
+// The profile is the authority for the cvars it lists: maps that push their own values through
+// point_servercommand (e.g. CS:S surf maps forcing sv_accelerate 5) get put back to the profile value.
+public void OnProfileCvarChanged(ConVar convar, const char[] oldValue, const char[] newValue)
+{
+    if (g_bCvarLockBusy)
+    {
+        return;
+    }
+
+    char name[BUF_MED];
+    convar.GetName(name, sizeof(name));
+    int idx = g_hRestorableCvarNames.FindString(name);
+    if (idx == -1)
+    {
+        return;
+    }
+
+    char locked[BUF_MED];
+    g_hLockedCvarVals.GetString(idx, locked, sizeof(locked));
+    // "10" vs "10.000000" is the same value
+    float lockedNum = StringToFloat(locked);
+    if (StrEqual(newValue, locked) || (lockedNum != 0.0 && FloatAbs(StringToFloat(newValue) - lockedNum) < 0.0001))
+    {
+        return;
+    }
+
+    g_bCvarLockBusy = true;
+    convar.SetString(locked);
+    g_bCvarLockBusy = false;
+    LogMessage("[Redline ZE] MapProfile keeps %s at %s (something tried to set %s).", name, locked, newValue);
 }
 
 void RestoreOverriddenConVars()
@@ -364,12 +401,14 @@ void RestoreOverriddenConVars()
         ConVar cv = FindConVar(cvarName);
         if (cv != null)
         {
+            cv.RemoveChangeHook(OnProfileCvarChanged);
             cv.SetString(oldVal);
         }
     }
 
     g_hRestorableCvarNames.Clear();
     g_hRestorableCvarOldVals.Clear();
+    g_hLockedCvarVals.Clear();
 }
 
 void AppendCsvIntoLowerList(const char[] csv, ArrayList list)
