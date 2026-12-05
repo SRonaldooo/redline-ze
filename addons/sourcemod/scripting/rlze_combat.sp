@@ -13,7 +13,7 @@ public Plugin myinfo =
     name        = "[Redline ZE] Combat, Knockback & Movement Physics",
     author      = RLZE_AUTHOR,
     description = "Redline ZE knockback scaling, Scout Atomizer jump cap, CS:S ladder movement, stun immunity, blast nerf, and infinite ammo.",
-    version     = "1.3.4",
+    version     = "1.3.5",
     url         = "https://github.com/SRonaldooo/redline-ze"
 };
 
@@ -175,6 +175,24 @@ public void OnPluginEnd()
             SetPlayerSpeedAttribute(i, 1.0);
             g_flScoutSpeedAttr[i] = 1.0;
         }
+    }
+}
+
+// rlze_core unloaded: put the server settings this module changed back (the Scout speed attribute
+// drops by itself on the next think, since IsRedlineEnabled() is now false).
+public void OnLibraryRemoved(const char[] name)
+{
+    if (StrEqual(name, "redline_ze"))
+    {
+        RLZE_RestoreConVars(g_hCvarOriginals);
+    }
+}
+
+public void OnLibraryAdded(const char[] name)
+{
+    if (StrEqual(name, "redline_ze"))
+    {
+        OnConfigsExecuted();
     }
 }
 

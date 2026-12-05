@@ -22,7 +22,7 @@ public Plugin myinfo =
     name        = "[Redline ZE] Map Bridge, Stage Timers & Entity Glows",
     author      = RLZE_AUTHOR,
     description = "Map-Profile loader, Survivor E/+use switches, F-key !fl flashlight, stage auto-win, HUD timers & 3D glows.",
-    version     = "1.3.4",
+    version     = "1.3.5",
     url         = "https://github.com/SRonaldooo/redline-ze"
 };
 
@@ -86,7 +86,8 @@ public void OnPluginStart()
     g_cvGlowEntities        = CreateConVar("sm_rlze_entity_glows", "1", "Spawn glowing Green orbs on usable buttons and highlight shootable breakables Yellow.", _, true, 0.0, true, 1.0);
     g_cvAnnounceButtons     = CreateConVar("sm_rlze_announce_buttons", "1", "Announce in chat when a Survivor triggers a map switch.", _, true, 0.0, true, 1.0);
     g_cvHudTimers           = CreateConVar("sm_rlze_hud_timers", "1", "Parse map 'say' countdowns into live HUD timers.", _, true, 0.0, true, 1.0);
-    g_cvAllowPointServerCmd = CreateConVar("sm_rlze_allow_point_servercmd", "1", "Set sv_allow_point_servercommand to 'always' on active ZE maps, restoring 'official' otherwise.", _, true, 0.0, true, 1.0);
+    g_cvAllowPointServerCmd = CreateConVar("sm_rlze_allow_point_servercmd", "1", "Set sv_allow_point_servercommand to 'always' on active ZE maps (ported maps drive HUD timers / messages through it). 0 restores the server's own value.", _, true, 0.0, true, 1.0);
+    g_cvAllowPointServerCmd.AddChangeHook(OnPointServerCmdCvarChanged);
     g_cvFlashlight          = CreateConVar("sm_rlze_flashlight", "1", "Enable F-key (+inspect) and !fl personal dynamic flashlight.", _, true, 0.0, true, 1.0);
     g_cvFlashlightRange     = CreateConVar("sm_rlze_flashlight_range", "950.0", "Maximum reach of the personal flashlight beam in Hammer units.", _, true, 250.0, true, 2000.0);
     g_cvStageAutoWin        = CreateConVar("sm_rlze_stage_autowin", "1", "Award fallback BLU win 6.5s after 'STAGE BEATEN' if the round has not ended yet.", _, true, 0.0, true, 1.0);
@@ -517,13 +518,55 @@ public void OnConfigsExecuted()
 
     RLZE_OverrideConVar(g_hCvarOriginals, "tf_allow_player_use", "1");
     RLZE_OverrideConVar(g_hCvarOriginals, "mp_flashlight", "1");
-    if (g_cvAllowPointServerCmd.BoolValue)
+    ApplyPointServerCmd();
+    ApplyProfileConVars();
+}
+
+// Ported CS:S maps drive HUD timers / messages through point_servercommand "say" (21 of the 22
+// bundled maps use it). This lets map entities run server commands: only host maps you trust.
+// Turning the cvar off puts the server's own value back right away.
+void ApplyPointServerCmd()
+{
+    if (IsRedlineEnabled() && g_cvAllowPointServerCmd.BoolValue)
     {
-        // Ported CS:S maps drive HUD timers / messages through point_servercommand "say".
-        // This lets map entities run server commands: only host maps you trust.
         RLZE_OverrideConVar(g_hCvarOriginals, "sv_allow_point_servercommand", "always");
     }
-    ApplyProfileConVars();
+    else
+    {
+        RLZE_RestoreConVar(g_hCvarOriginals, "sv_allow_point_servercommand");
+    }
+}
+
+public void OnPointServerCmdCvarChanged(ConVar convar, const char[] oldValue, const char[] newValue)
+{
+    ApplyPointServerCmd();
+}
+
+// rlze_core unloaded: undo everything this module changed on the server, as if Redline were off.
+public void OnLibraryRemoved(const char[] name)
+{
+    if (!StrEqual(name, "redline_ze"))
+    {
+        return;
+    }
+
+    CancelStageWinTimer();
+    RestoreOverriddenConVars();
+    RLZE_RestoreConVars(g_hCvarOriginals);
+    CleanupButtonSprites();
+    CleanupAllFlashlights();
+}
+
+// rlze_core (re)loaded: re-apply server settings and map entity setup.
+public void OnLibraryAdded(const char[] name)
+{
+    if (!StrEqual(name, "redline_ze") || !IsRedlineEnabled())
+    {
+        return;
+    }
+
+    OnConfigsExecuted();
+    CreateTimer(0.1, Timer_SetupMapEntities, _, TIMER_FLAG_NO_MAPCHANGE);
 }
 
 public void OnMapStart()

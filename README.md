@@ -3,7 +3,7 @@
 [![Build & Package](https://github.com/SRonaldooo/redline-ze/actions/workflows/build.yml/badge.svg)](https://github.com/SRonaldooo/redline-ze/actions)
 [![SourceMod 1.12+](https://img.shields.io/badge/SourceMod-1.12%2B%20(64--bit)-orange)](https://www.sourcemod.net/)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Release-v1.3.4-brightgreen)](https://github.com/SRonaldooo/redline-ze/releases)
+[![Version](https://img.shields.io/badge/Release-v1.3.5-brightgreen)](https://github.com/SRonaldooo/redline-ze/releases)
 
 **Redline: Zombie Escape (`Redline ZE`)** is a modular, modern 64-bit SourceMod plugin suite for **Team Fortress 2 Zombie Escape (`ze_*`)** dedicated servers, authored by **QuickStick**.
 
@@ -25,6 +25,15 @@ Redline ZE is split into six independent plugins communicating through a lightwe
 | **Class Kits & Leader** | `rlze_classes.smx` | Adds Jumper/Jetpack bans, faster Spy cloak drain and Cloak-and-Dagger blocking, builder-only Human Engineer teleporters, existing Engineer/Spy kits, Zombie ESP, and an **8-second Tactical Leader beacon cooldown**. |
 
 ---
+
+## ✨ What's New in `v1.3.5`
+
+Reliability patch from the second external review:
+
+* **Server-command permission (`rlze_mapbridge`):** Setting `sm_rlze_allow_point_servercmd 0` now restores the server's own `sv_allow_point_servercommand` value immediately, instead of leaving it on `always`. The default stays `1` because 21 of the 22 bundled maps drive their HUD timers and messages through `point_servercommand`; only host maps you trust.
+* **Core unload / reload (`rlze_combat`, `rlze_mapbridge`):** When `rlze_core` unloads, both modules restore every server setting they changed, and the map bridge removes its button glows and flashlights. When core loads again they re-apply their settings and map setup.
+* **Last Survivor at the outbreak (`rlze_core`):** If the outbreak itself leaves a single Survivor (e.g. a 2-player round), they get the Last Survivor buff right away.
+* **Alpha replacement on any spectator move (`rlze_core`):** A `player_team` handler catches the last Zombie being moved to spectator by an admin or another plugin, not just by the `spectate` / `jointeam` commands.
 
 ## ✨ What's New in `v1.3.4`
 

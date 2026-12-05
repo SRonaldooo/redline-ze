@@ -3,7 +3,7 @@
 #endif
 #define _redline_ze_included
 
-#define RLZE_VERSION        "1.3.4"
+#define RLZE_VERSION        "1.3.5"
 #define RLZE_AUTHOR         "QuickStick"
 #define RLZE_CHAT_TAG       "\x07FF3B3B[Redline]\x07EBEBEB"
 
@@ -87,6 +87,25 @@ stock void RLZE_OverrideConVar(StringMap originals, const char[] name, const cha
     cv.GetString(current, sizeof(current));
     originals.SetString(name, current, false); // keep the first (pre-Redline) value
     cv.SetString(value);
+}
+
+/**
+ * Restores one ConVar recorded by RLZE_OverrideConVar() (if it was) and forgets it.
+ */
+stock void RLZE_RestoreConVar(StringMap originals, const char[] name)
+{
+    char value[BUF_MED];
+    if (!originals.GetString(name, value, sizeof(value)))
+    {
+        return;
+    }
+
+    ConVar cv = FindConVar(name);
+    if (cv != null)
+    {
+        cv.SetString(value);
+    }
+    originals.Remove(name);
 }
 
 /**

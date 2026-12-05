@@ -13,7 +13,7 @@ public Plugin myinfo =
     name        = "[Redline ZE] Core Infection & Round Engine",
     author      = RLZE_AUTHOR,
     description = "Redline: Zombie Escape core infection loop, Alpha Zombies, life caps, and round clock.",
-    version     = "1.3.4",
+    version     = "1.3.5",
     url         = ""
 };
 
@@ -137,6 +137,7 @@ public void OnPluginStart()
     HookEvent("teamplay_round_stalemate", Event_RoundEnd, EventHookMode_PostNoCopy);
     HookEvent("player_spawn", Event_PlayerSpawn);
     HookEvent("player_death", Event_PlayerDeath);
+    HookEvent("player_team", Event_PlayerTeam);
 
     AddCommandListener(Command_JoinTeam, "jointeam");
     AddCommandListener(Command_JoinTeam, "autoteam");
@@ -284,6 +285,18 @@ public Action Command_ZombieSuicide(int client, const char[] command, int argc)
         QueueZombieReplacement(client);
     }
     return Plugin_Continue;
+}
+
+// Catches moves to spectator that skip the command listeners (admin move, other plugins).
+// A second queued replacement is harmless: it sees the new Alpha on RED and does nothing.
+public void Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
+{
+    if (event.GetBool("disconnect") || event.GetInt("team") != view_as<int>(TFTeam_Spectator))
+    {
+        return;
+    }
+
+    QueueZombieReplacement(GetClientOfUserId(event.GetInt("userid")));
 }
 
 void QueueZombieReplacement(int client)
@@ -514,6 +527,9 @@ void TriggerFirstInfection()
 
     Call_StartForward(g_fwdFirstInfection);
     Call_Finish();
+
+    // With very few players the outbreak itself can leave a single Survivor: buff them now
+    RequestFrame(Frame_CheckWinConditions);
 }
 
 void InfectNonSurvivorsAtOutbreak()
