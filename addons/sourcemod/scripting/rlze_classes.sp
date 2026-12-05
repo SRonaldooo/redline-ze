@@ -180,14 +180,15 @@ public void RLZE_OnPlayerInfected(int victim, int attacker, bool alpha)
 public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast)
 {
     int client = GetClientOfUserId(event.GetInt("userid"));
-    if (!IsRedlineRound() || client <= 0 || !IsClientInGame(client) || !IsPlayerAlive(client))
+    if (!IsRedlineEnabled() || client <= 0 || !IsClientInGame(client) || !IsPlayerAlive(client))
     {
         return;
     }
 
+    // Jumper bans apply all the time on ZE maps, including the waiting-for-players warmup
     RequestFrame(Frame_EnforceWeaponRules, GetClientUserId(client));
 
-    if (RLZE_IsPlayerZombie(client)
+    if (!IsRedlineRound() || RLZE_IsPlayerZombie(client)
         || TF2_GetPlayerClass(client) != TFClass_Spy
         || g_bMinesGrantedThisRound[client])
     {
@@ -234,7 +235,7 @@ int GetSpyWatchEntity(int client)
 public void Event_PostInventoryApplication(Event event, const char[] name, bool dontBroadcast)
 {
     int client = GetClientOfUserId(event.GetInt("userid"));
-    if (IsRedlineRound() && client > 0 && IsClientInGame(client) && IsPlayerAlive(client))
+    if (IsRedlineEnabled() && client > 0 && IsClientInGame(client) && IsPlayerAlive(client))
     {
         RequestFrame(Frame_EnforceWeaponRules, GetClientUserId(client));
     }
@@ -243,7 +244,7 @@ public void Event_PostInventoryApplication(Event event, const char[] name, bool 
 public void Frame_EnforceWeaponRules(int userid)
 {
     int client = GetClientOfUserId(userid);
-    if (client <= 0 || !IsClientInGame(client) || !IsPlayerAlive(client) || !IsRedlineRound())
+    if (client <= 0 || !IsClientInGame(client) || !IsPlayerAlive(client) || !IsRedlineEnabled())
     {
         return;
     }
@@ -251,6 +252,7 @@ public void Frame_EnforceWeaponRules(int userid)
     int activeWeapon = GetEntPropEnt(client, Prop_Send, "m_hActiveWeapon");
     bool removedActive = false;
     bool removedJumper = false;
+    int replacementActive = -1;
 
     for (int slot = 0; slot <= 7; slot++)
     {
@@ -264,16 +266,41 @@ public void Frame_EnforceWeaponRules(int userid)
         int defIdx = GetEntProp(weapon, Prop_Send, "m_iItemDefinitionIndex");
         if (defIdx == 237 || defIdx == 265 || defIdx == 1179)
         {
-            if (weapon == activeWeapon)
-            {
-                removedActive = true;
-            }
+            bool wasActive = (weapon == activeWeapon);
             TF2_RemoveWeaponSlot(client, slot);
             removedJumper = true;
+
+            // Give the class's stock weapon back so Survivors are never left without a gun
+            int stockWeapon = -1;
+            if (!RLZE_IsPlayerZombie(client))
+            {
+                switch (defIdx)
+                {
+                    case 237:  stockWeapon = GiveStockWeapon(client, "tf_weapon_rocketlauncher", 18, 4, 20);   // Rocket Jumper -> Rocket Launcher
+                    case 265:  stockWeapon = GiveStockWeapon(client, "tf_weapon_pipebomblauncher", 20, 8, 24); // Sticky Jumper -> Stickybomb Launcher
+                    case 1179: stockWeapon = GiveStockWeapon(client, "tf_weapon_shotgun_pyro", 12, 6, 32);     // Thermal Thruster -> Shotgun
+                }
+            }
+
+            if (wasActive)
+            {
+                if (stockWeapon != -1)
+                {
+                    replacementActive = stockWeapon;
+                }
+                else
+                {
+                    removedActive = true;
+                }
+            }
         }
     }
 
-    if (removedActive)
+    if (replacementActive != -1)
+    {
+        SetEntPropEnt(client, Prop_Send, "m_hActiveWeapon", replacementActive);
+    }
+    else if (removedActive)
     {
         int preferredSlots[4] = { TFWeaponSlot_Melee, TFWeaponSlot_Secondary, TFWeaponSlot_Primary, TFWeaponSlot_PDA };
         for (int i = 0; i < sizeof(preferredSlots); i++)
@@ -289,7 +316,7 @@ public void Frame_EnforceWeaponRules(int userid)
 
     if (removedJumper && GetGameTime() >= g_flNextBanNotice[client])
     {
-        PrintToChat(client, "%s Rocket Jumper, Sticky Jumper and Thermal Thruster are banned in Zombie Escape.", RLZE_CHAT_TAG);
+        PrintToChat(client, "%s Rocket Jumper, Sticky Jumper and Thermal Thruster are banned in Zombie Escape. You got the stock weapon instead.", RLZE_CHAT_TAG);
         g_flNextBanNotice[client] = GetGameTime() + 3.0;
     }
 
@@ -305,6 +332,41 @@ public void Frame_EnforceWeaponRules(int userid)
             WarnCloakAndDagger(client);
         }
     }
+}
+
+// Create a stock (Normal quality) weapon without TF2Items and equip it with a full clip and reserve.
+int GiveStockWeapon(int client, const char[] classname, int defIndex, int clip, int reserve)
+{
+    int weapon = CreateEntityByName(classname);
+    if (weapon == -1)
+    {
+        return -1;
+    }
+
+    SetEntProp(weapon, Prop_Send, "m_iItemDefinitionIndex", defIndex);
+    SetEntProp(weapon, Prop_Send, "m_bInitialized", 1);
+    SetEntProp(weapon, Prop_Send, "m_iEntityQuality", 0);
+    SetEntProp(weapon, Prop_Send, "m_iEntityLevel", 1);
+    if (HasEntProp(weapon, Prop_Send, "m_bValidatedAttachedEntity"))
+    {
+        SetEntProp(weapon, Prop_Send, "m_bValidatedAttachedEntity", 1);
+    }
+    DispatchSpawn(weapon);
+    EquipPlayerWeapon(client, weapon);
+
+    if (HasEntProp(weapon, Prop_Send, "m_iClip1"))
+    {
+        SetEntProp(weapon, Prop_Send, "m_iClip1", clip);
+    }
+    if (HasEntProp(weapon, Prop_Send, "m_iPrimaryAmmoType"))
+    {
+        int ammoType = GetEntProp(weapon, Prop_Send, "m_iPrimaryAmmoType");
+        if (ammoType > 0)
+        {
+            SetEntProp(client, Prop_Send, "m_iAmmo", reserve, _, ammoType);
+        }
+    }
+    return weapon;
 }
 
 void WarnCloakAndDagger(int client)

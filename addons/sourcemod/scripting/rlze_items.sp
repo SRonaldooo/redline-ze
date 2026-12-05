@@ -616,7 +616,6 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse)
 
     if ((prev & mask) == 0)
     {
-        LogMessage("[Redline ZE Items] use key pressed by %N (item %d)", client, GetHeldItem(client));
         UseItem(client);
     }
 

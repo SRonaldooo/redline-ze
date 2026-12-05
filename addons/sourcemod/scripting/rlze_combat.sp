@@ -55,6 +55,13 @@ bool  g_bFonPending[MAXPLAYERS + 1];
 float g_flScoutSpeedSet[MAXPLAYERS + 1];
 
 float g_flPreDamageVel[MAXPLAYERS + 1][VEC3_LEN];
+bool  g_bBlastJumpPending[MAXPLAYERS + 1];
+ConVar g_cvKamikazeKbScale;
+ConVar g_cvKbApproachBrake;
+ConVar g_cvLadderBrushName;
+#define MAX_LADDER_BRUSHES 128
+int   g_iLadderBrushRef[MAX_LADDER_BRUSHES];
+int   g_iLadderBrushCount;
 int   g_iSpawnPrimaryAmmo[MAXPLAYERS + 1];
 int   g_iSpawnSecondaryAmmo[MAXPLAYERS + 1];
 int   g_iAirJumpsUsed[MAXPLAYERS + 1];
@@ -67,10 +74,10 @@ float g_flNextAirblastHint[MAXPLAYERS + 1];
 
 public void OnPluginStart()
 {
-    g_cvKbScale           = CreateConVar("sm_rlze_kb_scale", "6.5", "Base Zombie knockback multiplier per damage point.", _, true, 0.1, true, 20.0);
+    g_cvKbScale           = CreateConVar("sm_rlze_kb_scale", "10.0", "Base Zombie knockback multiplier per damage point.", _, true, 0.1, true, 20.0);
     g_cvKbHeavyMult       = CreateConVar("sm_rlze_kb_heavy_mult", "0.50", "Knockback multiplier on Zombie Heavy (0.50 = 50% resist).", _, true, 0.1, true, 2.0);
     g_cvKbSentryMult      = CreateConVar("sm_rlze_kb_sentry_mult", "0.35", "Knockback multiplier for Sentry Guns to prevent sky-launches.", _, true, 0.05, true, 2.0);
-    g_cvKbMaxHoriz        = CreateConVar("sm_rlze_kb_max_speed", "780.0", "Maximum horizontal knockback speed on Zombies.", _, true, 150.0, true, 1200.0);
+    g_cvKbMaxHoriz        = CreateConVar("sm_rlze_kb_max_speed", "950.0", "Maximum horizontal knockback speed on Zombies.", _, true, 150.0, true, 1200.0);
     g_cvKbUpwardLift      = CreateConVar("sm_rlze_kb_upward_lift", "165.0", "Small upward lift when knocking back grounded Zombies.", _, true, 0.0, true, 350.0);
     g_cvBlastJumpScale    = CreateConVar("sm_rlze_blastjump_scale", "0.55", "Multiplier applied to Survivor rocket/sticky jump impulse.", _, true, 0.1, true, 1.0);
     g_cvInfiniteAmmo      = CreateConVar("sm_rlze_infinite_ammo", "1", "Refill Survivor primary and secondary reserve ammo.", _, true, 0.0, true, 1.0);
@@ -88,12 +95,18 @@ public void OnPluginStart()
     g_cvBowExplosionDmg    = CreateConVar("sm_rlze_bow_explosion_damage", "90.0", "Explosion damage dealt to Zombies in radius by bow arrows.", _, true, 0.0, true, 500.0);
     g_cvBowExplosionRadius = CreateConVar("sm_rlze_bow_explosion_radius", "170.0", "Explosion radius of bow arrows in Hammer units.", _, true, 40.0, true, 500.0);
 
+    g_cvKamikazeKbScale    = CreateConVar("sm_rlze_kamikaze_kb_scale", "0.25", "Knockback scale on Zombies hit by the Soldier Kamikaze taunt (1.0 = full 500-damage push).", _, true, 0.0, true, 1.0);
+    g_cvKbApproachBrake    = CreateConVar("sm_rlze_kb_approach_brake", "1.0", "Share of a Zombie's run toward the shooter cancelled on each hit (1.0 = full stop, 0.75 = old value).", _, true, 0.0, true, 1.0);
+    g_cvLadderBrushName    = CreateConVar("sm_rlze_ladder_brush_name", "ladder", "func_brush entities whose name contains this text act as climbable ladders (TF2 ZE maps like ze_metro use 'ze_ladder'). Empty = off.");
+
     AutoExecConfig(true, "redline_ze_combat");
     g_cvScoutAtomizerOnly.AddChangeHook(OnScoutAtomizerCvarChanged);
 
     HookEvent("player_spawn", Event_PlayerSpawn);
     HookEvent("player_death", Event_PlayerDeath);
+    HookEvent("teamplay_round_start", Event_RoundStartLadders, EventHookMode_PostNoCopy);
 
+    CreateTimer(1.0, Timer_ScanLadderBrushes);
     CreateTimer(1.0, Timer_RefillHumanAmmo, _, TIMER_REPEAT);
     CreateTimer(0.5, Timer_RecordSafePositions, _, TIMER_REPEAT);
 
@@ -168,6 +181,7 @@ public void OnClientPutInServer(int client)
     SetEntityGravity(client, 1.0);
 
     g_bFonPending[client]      = false;
+    g_bBlastJumpPending[client] = false;
     g_flScoutSpeedSet[client]  = 0.0;
     g_bHasSafePos[client]      = false;
     g_flNextStuckUse[client]   = 0.0;
@@ -180,6 +194,49 @@ public void OnClientPutInServer(int client)
 public void OnMapStart()
 {
     PrecacheSound(BOW_EXPLOSION_SND, true);
+    CreateTimer(1.0, Timer_ScanLadderBrushes, _, TIMER_FLAG_NO_MAPCHANGE);
+}
+
+public void Event_RoundStartLadders(Event event, const char[] name, bool dontBroadcast)
+{
+    CreateTimer(0.5, Timer_ScanLadderBrushes, _, TIMER_FLAG_NO_MAPCHANGE);
+}
+
+// TF2 has no func_ladder entity, so TF2-made ZE maps (ze_metro...) build ladders from func_brush
+// entities named like "ze_ladder". Remember them so the ladder movement code can climb them.
+public Action Timer_ScanLadderBrushes(Handle timer)
+{
+    g_iLadderBrushCount = 0;
+
+    char pattern[BUF_SMALL];
+    g_cvLadderBrushName.GetString(pattern, sizeof(pattern));
+    if (pattern[0] == '\0')
+    {
+        return Plugin_Stop;
+    }
+
+    int found = 0;
+    int ent = -1;
+    char name[BUF_MED];
+    while ((ent = FindEntityByClassname(ent, "func_brush")) != -1)
+    {
+        if (g_iLadderBrushCount >= MAX_LADDER_BRUSHES)
+        {
+            break;
+        }
+        GetEntPropString(ent, Prop_Data, "m_iName", name, sizeof(name));
+        if (name[0] != '\0' && StrContains(name, pattern, false) != -1)
+        {
+            g_iLadderBrushRef[g_iLadderBrushCount++] = EntIndexToEntRef(ent);
+            found++;
+        }
+    }
+
+    if (found > 0)
+    {
+        LogMessage("[Redline ZE] %d ladder brush(es) found on this map.", found);
+    }
+    return Plugin_Stop;
 }
 
 // ========================================================================
@@ -861,7 +918,47 @@ bool IsPlayerTouchingLadder(int client, float ladderNormal[VEC3_LEN])
         TR_GetPlaneNormal(trace, ladderNormal);
     }
     delete trace;
+
+    if (!hit)
+    {
+        hit = IsTouchingLadderBrush(origin, end, hullMins, hullMaxs, ladderNormal);
+    }
     return hit;
+}
+
+// Named func_brush ladders: clip the player hull against each ladder brush on its own. A filtered world
+// trace is not enough, because the engine always tests world geometry and every wall would count.
+bool IsTouchingLadderBrush(const float origin[VEC3_LEN], const float end[VEC3_LEN], const float hullMins[VEC3_LEN], const float hullMaxs[VEC3_LEN], float ladderNormal[VEC3_LEN])
+{
+    for (int i = 0; i < g_iLadderBrushCount; i++)
+    {
+        int brush = EntRefToEntIndex(g_iLadderBrushRef[i]);
+        if (brush == INVALID_ENT_REFERENCE || !IsValidEntity(brush))
+        {
+            continue;
+        }
+
+        float brushPos[VEC3_LEN];
+        GetEntPropVector(brush, Prop_Data, "m_vecAbsOrigin", brushPos);
+        if (GetVectorDistance(origin, brushPos) > 600.0)
+        {
+            continue;
+        }
+
+        Handle trace = TR_ClipRayHullToEntityEx(origin, end, hullMins, hullMaxs, MASK_PLAYERSOLID, brush);
+        bool hit = (TR_DidHit(trace) || TR_StartSolid(trace));
+        if (hit)
+        {
+            TR_GetPlaneNormal(trace, ladderNormal);
+        }
+        delete trace;
+
+        if (hit)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 public bool TraceFilter_WorldOnly(int entity, int contentsMask, any data)
@@ -883,9 +980,28 @@ public bool TraceFilter_WorldOnly(int entity, int contentsMask, any data)
     return false;
 }
 
+bool IsSurvivorSafe(int client)
+{
+    return !(LibraryExists("redline_ze") && RLZE_IsPlayerZombie(client));
+}
+
 public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, float &damage, int &damagetype, int &weapon, float damageForce[VEC3_LEN], float damagePosition[VEC3_LEN], int damagecustom)
 {
-    if (!IsRedlineEnabled() || !LibraryExists("redline_ze") || !RLZE_IsRoundActive() || !IsPlayerAlive(victim))
+    if (!IsRedlineEnabled() || !IsPlayerAlive(victim))
+    {
+        return Plugin_Continue;
+    }
+
+    // Blast-jump nerf applies on every ZE map at all times (also while waiting for players),
+    // otherwise stock rocket / sticky jumps skip whole map sections.
+    if (victim == attacker && IsSurvivorSafe(victim) && (damagetype & DMG_BLAST) != 0)
+    {
+        GetEntPropVector(victim, Prop_Data, "m_vecVelocity", g_flPreDamageVel[victim]);
+        g_bBlastJumpPending[victim] = true;
+        return Plugin_Continue;
+    }
+
+    if (!LibraryExists("redline_ze") || !RLZE_IsRoundActive())
     {
         return Plugin_Continue;
     }
@@ -902,12 +1018,6 @@ public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, floa
         return Plugin_Changed;
     }
 
-    if (victim == attacker && !RLZE_IsPlayerZombie(victim) && (damagetype & DMG_BLAST) != 0)
-    {
-        GetEntPropVector(victim, Prop_Data, "m_vecVelocity", g_flPreDamageVel[victim]);
-        return Plugin_Continue;
-    }
-
     if (RLZE_IsPlayerZombie(victim) && attacker >= 1 && attacker <= MaxClients && attacker != victim && !RLZE_IsPlayerZombie(attacker))
     {
         damagetype |= DMG_PREVENT_PHYSICS_FORCE;
@@ -919,13 +1029,16 @@ public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, floa
 
 public void OnClientTakeDamagePost(int victim, int attacker, int inflictor, float damage, int damagetype, int weapon, const float damageForce[VEC3_LEN], const float damagePosition[VEC3_LEN], int damagecustom)
 {
-    if (!IsRedlineEnabled() || !LibraryExists("redline_ze") || !RLZE_IsRoundActive() || damage <= 0.0 || !IsPlayerAlive(victim))
+    if (!IsRedlineEnabled() || !IsPlayerAlive(victim))
     {
+        g_bBlastJumpPending[victim] = false;
         return;
     }
 
-    if (victim == attacker && !RLZE_IsPlayerZombie(victim) && (damagetype & DMG_BLAST) != 0)
+    // Scale the self-blast impulse even when the jump dealt 0 damage (Uber, Gunboats rounding...)
+    if (g_bBlastJumpPending[victim] && victim == attacker && (damagetype & DMG_BLAST) != 0)
     {
+        g_bBlastJumpPending[victim] = false;
         float postVel[VEC3_LEN];
         float scaledVel[VEC3_LEN];
         GetEntPropVector(victim, Prop_Data, "m_vecVelocity", postVel);
@@ -938,13 +1051,21 @@ public void OnClientTakeDamagePost(int victim, int attacker, int inflictor, floa
         TeleportEntity(victim, NULL_VECTOR, NULL_VECTOR, scaledVel);
         return;
     }
+    g_bBlastJumpPending[victim] = false;
+
+    if (!LibraryExists("redline_ze") || !RLZE_IsRoundActive() || damage <= 0.0)
+    {
+        return;
+    }
 
     if (!RLZE_IsPlayerZombie(victim) || attacker < 1 || attacker > MaxClients || !IsClientInGame(attacker) || RLZE_IsPlayerZombie(attacker))
     {
         return;
     }
 
-    ApplyZombieKnockback(victim, attacker, inflictor, weapon, damage);
+    // Soldier Kamikaze: 500 damage would fling Zombies across the map, keep its push small
+    float kbDamage = (damagecustom == TF_CUSTOM_TAUNT_GRENADE) ? damage * g_cvKamikazeKbScale.FloatValue : damage;
+    ApplyZombieKnockback(victim, attacker, inflictor, weapon, kbDamage);
     TryApplyWeaponStun(victim, attacker, weapon, inflictor);
 }
 
@@ -986,8 +1107,8 @@ void ApplyZombieKnockback(int victim, int attacker, int inflictor, int weapon, f
     float approachDot = curVel[AXIS_X] * dir[AXIS_X] + curVel[AXIS_Y] * dir[AXIS_Y];
     if (approachDot < 0.0)
     {
-        curVel[AXIS_X] -= approachDot * 0.75 * dir[AXIS_X];
-        curVel[AXIS_Y] -= approachDot * 0.75 * dir[AXIS_Y];
+        curVel[AXIS_X] -= approachDot * g_cvKbApproachBrake.FloatValue * dir[AXIS_X];
+        curVel[AXIS_Y] -= approachDot * g_cvKbApproachBrake.FloatValue * dir[AXIS_Y];
     }
 
     curVel[AXIS_X] += dir[AXIS_X] * pushForce;

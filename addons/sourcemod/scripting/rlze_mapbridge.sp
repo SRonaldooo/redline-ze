@@ -42,6 +42,8 @@ ConVar g_cvFlashlightRange;
 ConVar g_cvStageAutoWin;
 ConVar g_cvBlockVoiceSubtitles;
 ConVar g_cvHideChatTriggers;
+ConVar g_cvHideTeamJoins;
+ConVar g_cvShootableDebris;
 
 Regex  g_hTimeRegex;
 Regex  g_hStageWinRegex;
@@ -56,7 +58,7 @@ ArrayList g_hProfileCvarNames;
 ArrayList g_hProfileCvarValues;
 ArrayList g_hRestorableCvarNames;
 ArrayList g_hRestorableCvarOldVals;
-bool      g_bProfileHumanOnlyButtons = true;
+bool      g_bProfileHumanOnlyButtons = false;
 int       g_iProfileStageAutoWin     = -1;
 int       g_iActiveBossCounterHp     = 0;
 
@@ -86,8 +88,12 @@ public void OnPluginStart()
     g_cvStageAutoWin        = CreateConVar("sm_rlze_stage_autowin", "1", "Award fallback BLU win 6.5s after 'STAGE BEATEN' if the round has not ended yet.", _, true, 0.0, true, 1.0);
     g_cvBlockVoiceSubtitles = CreateConVar("sm_rlze_block_voice_subtitles", "1", "Hide TF2 VoiceSubtitle text while preserving voice audio.", _, true, 0.0, true, 1.0);
     g_cvHideChatTriggers    = CreateConVar("sm_rlze_hide_chat_triggers", "1", "Hide /command (silent trigger) chat text. !commands stay visible.", _, true, 0.0, true, 1.0);
+    g_cvHideTeamJoins       = CreateConVar("sm_rlze_hide_team_joins", "1", "Hide the '<player> joined team BLU/RED' chat messages (infection swaps spam them).", _, true, 0.0, true, 1.0);
+    g_cvShootableDebris     = CreateConVar("sm_rlze_shootable_debris", "1", "Make CS:S 'debris' physboxes (boss hitboxes) hittable by TF2 bullets while players still walk through them.", _, true, 0.0, true, 1.0);
 
     AutoExecConfig(true, "redline_ze_mapbridge");
+
+    HookEvent("player_team", Event_PlayerTeamPre, EventHookMode_Pre);
 
     g_hTimeRegex     = new Regex("\\b(\\d+)\\s*(?:seconds?|secs?|sec|s)\\b", PCRE_CASELESS);
     g_hStageWinRegex = new Regex("\\b(?:stage|level|act|map)\\s*\\d*\\s*(?:beaten|completed?|cleared|won)\\b", PCRE_CASELESS);
@@ -228,7 +234,7 @@ void ResetMapProfileDefaults()
     g_hProfileCvarNames.Clear();
     g_hProfileCvarValues.Clear();
 
-    g_bProfileHumanOnlyButtons = true;
+    g_bProfileHumanOnlyButtons = false;
     g_iProfileStageAutoWin     = -1;
     g_iActiveBossCounterHp     = 0;
 
@@ -284,7 +290,7 @@ void LoadCurrentMapProfile()
         AppendCsvIntoLowerList(csvBuf, g_hProfileBossBreakables);
     }
 
-    g_bProfileHumanOnlyButtons = (kv.GetNum("human_only_buttons", 1) != 0);
+    g_bProfileHumanOnlyButtons = (kv.GetNum("human_only_buttons", 0) != 0);
     g_iProfileStageAutoWin     = kv.GetNum("stage_autowin", -1);
 
     if (kv.JumpToKey("convars", false))
@@ -520,10 +526,91 @@ public void OnClientDisconnect(int client)
     g_flNextUseTime[client]  = 0.0;
 }
 
+// Hide "<player> joined team BLU/RED": every infection / round reset swaps teams and floods chat
+public Action Event_PlayerTeamPre(Event event, const char[] name, bool dontBroadcast)
+{
+    if (IsRedlineEnabled() && g_cvHideTeamJoins.BoolValue)
+    {
+        event.BroadcastDisabled = true;
+    }
+    return Plugin_Continue;
+}
+
+// ------------------------------------------------------------------------
+// CS:S "debris" physboxes (boss hitboxes in ze_winter_bash etc.) use COLLISION_GROUP_DEBRIS. CS:S bullets
+// trace with MASK_SHOT, which includes debris; TF2 bullets do not, so they pass straight through the boss.
+// COLLISION_GROUP_WEAPON keeps the CS:S feel (players walk through) but lets bullets hit it.
+// ------------------------------------------------------------------------
+#define COLLISION_GROUP_DEBRIS_ID 1
+#define COLLISION_GROUP_WEAPON_ID 11
+
+bool g_bMapEntitiesReady;
+
+void MakeDebrisShootable(int ent)
+{
+    if (!g_cvShootableDebris.BoolValue || !HasEntProp(ent, Prop_Send, "m_CollisionGroup"))
+    {
+        return;
+    }
+    if (GetEntProp(ent, Prop_Data, "m_takedamage") <= 0)
+    {
+        return;
+    }
+    if (GetEntProp(ent, Prop_Send, "m_CollisionGroup") == COLLISION_GROUP_DEBRIS_ID)
+    {
+        SetEntProp(ent, Prop_Send, "m_CollisionGroup", COLLISION_GROUP_WEAPON_ID);
+    }
+}
+
+bool IsShootableClass(const char[] classname)
+{
+    return StrEqual(classname, "func_breakable") || StrContains(classname, "func_physbox") == 0
+        || StrContains(classname, "prop_physics") == 0;
+}
+
+public void OnEntityCreated(int entity, const char[] classname)
+{
+    if (entity <= MaxClients)
+    {
+        return;
+    }
+    if (IsShootableClass(classname))
+    {
+        SDKHook(entity, SDKHook_SpawnPost, OnShootableSpawnPost);
+    }
+    else if (StrEqual(classname, "math_counter"))
+    {
+        SDKHook(entity, SDKHook_SpawnPost, OnBossCounterSpawnPost);
+    }
+}
+
+public void OnShootableSpawnPost(int entity)
+{
+    RequestFrame(Frame_SetupSpawnedShootable, EntIndexToEntRef(entity));
+}
+
+// Entities spawned after round setup (point_template bosses) get the debris fix and the HP hint hook too
+public void Frame_SetupSpawnedShootable(int ref)
+{
+    int ent = EntRefToEntIndex(ref);
+    if (ent == INVALID_ENT_REFERENCE || !IsValidEntity(ent) || !IsRedlineEnabled())
+    {
+        return;
+    }
+
+    MakeDebrisShootable(ent);
+
+    if (g_bMapEntitiesReady && GetEntProp(ent, Prop_Data, "m_iHealth") > 0 && GetEntProp(ent, Prop_Data, "m_takedamage") > 0)
+    {
+        SDKHook(ent, SDKHook_OnTakeDamagePost, OnBreakableDamagedPost);
+    }
+}
+
 public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
 {
     CancelStageWinTimer();
     g_iActiveBossCounterHp = 0;
+    g_bMapEntitiesReady = false;
 
     if (!IsRedlineEnabled())
     {
@@ -1266,6 +1353,7 @@ public Action Timer_SetupMapEntities(Handle timer)
     SetupMapBreakables("prop_physics_multiplayer");
 
     SetupBossMathCounters();
+    g_bMapEntitiesReady = true;
 
     return Plugin_Stop;
 }
@@ -1348,6 +1436,8 @@ void SetupMapBreakables(const char[] classname)
     int ent = -1;
     while ((ent = FindEntityByClassname(ent, classname)) != -1)
     {
+        MakeDebrisShootable(ent);
+
         int hp         = GetEntProp(ent, Prop_Data, "m_iHealth");
         int takeDmg    = GetEntProp(ent, Prop_Data, "m_takedamage");
         int spawnFlags = GetEntProp(ent, Prop_Data, "m_spawnflags");
@@ -1379,21 +1469,40 @@ void SetupBossMathCounters()
     int ent = -1;
     while ((ent = FindEntityByClassname(ent, "math_counter")) != -1)
     {
-        char name[BUF_MED];
-        GetEntPropString(ent, Prop_Data, "m_iName", name, sizeof(name));
-        if (name[AXIS_X] == '\0')
-        {
-            continue;
-        }
+        HookBossCounterIfNamed(ent);
+    }
+}
 
-        StrToLowerInPlace(name);
-        bool matchesProfile = (g_hProfileBossCounters.FindString(name) != -1);
-        bool matchesGeneric = (StrContains(name, "boss", false) != -1 && StrContains(name, "hp", false) != -1);
+void HookBossCounterIfNamed(int ent)
+{
+    char name[BUF_MED];
+    GetEntPropString(ent, Prop_Data, "m_iName", name, sizeof(name));
+    if (name[AXIS_X] == '\0')
+    {
+        return;
+    }
 
-        if (matchesProfile || matchesGeneric)
-        {
-            HookSingleEntityOutput(ent, "OutValue", OnBossCounterOutValue);
-        }
+    StrToLowerInPlace(name);
+    bool matchesProfile = (g_hProfileBossCounters.FindString(name) != -1);
+    bool matchesGeneric = (StrContains(name, "boss", false) != -1 && StrContains(name, "hp", false) != -1);
+
+    if (matchesProfile || matchesGeneric)
+    {
+        HookSingleEntityOutput(ent, "OutValue", OnBossCounterOutValue);
+    }
+}
+
+public void OnBossCounterSpawnPost(int entity)
+{
+    RequestFrame(Frame_HookSpawnedBossCounter, EntIndexToEntRef(entity));
+}
+
+public void Frame_HookSpawnedBossCounter(int ref)
+{
+    int ent = EntRefToEntIndex(ref);
+    if (ent != INVALID_ENT_REFERENCE && IsValidEntity(ent) && g_bMapEntitiesReady && IsRedlineEnabled())
+    {
+        HookBossCounterIfNamed(ent);
     }
 }
 

@@ -27,6 +27,10 @@ ConVar g_cvAlphaLives;
 ConVar g_cvZombieLives;
 ConVar g_cvDefaultRoundTime;
 ConVar g_cvPlayerScale;
+ConVar g_cvBackstabDamage;
+ConVar g_cvTauntInstakill;
+ConVar g_cvWorldWipeWin;
+ConVar g_cvZombieHeavyFood;
 
 GlobalForward g_fwdFirstInfection;
 GlobalForward g_fwdPlayerInfected;
@@ -92,6 +96,10 @@ public void OnPluginStart()
     g_cvZombieLives      = CreateConVar("sm_rlze_zombie_lives", "3", "Max lives per round for Regular Zombies (0 = infinite).", _, true, 0.0, true, 20.0);
     g_cvDefaultRoundTime = CreateConVar("sm_rlze_default_roundtime", "900", "Fallback round time in seconds if map omits roundtime_new.", _, true, 60.0, true, 7200.0);
     g_cvPlayerScale       = CreateConVar("sm_rlze_player_scale", "0.78", "Uniform player model and collision-hull scale.", _, true, 0.5, true, 1.0);
+    g_cvBackstabDamage    = CreateConVar("sm_rlze_backstab_damage", "600", "Damage a Survivor Spy backstab deals to a Zombie (0 = stock instant kill).", _, true, 0.0, true, 50000.0);
+    g_cvTauntInstakill    = CreateConVar("sm_rlze_taunt_instakill", "1", "Zombie taunt kills infect Survivors instantly (Survivor taunts on Zombies keep normal damage; Kamikaze excluded).", _, true, 0.0, true, 1.0);
+    g_cvWorldWipeWin      = CreateConVar("sm_rlze_world_wipe_win", "1", "Survivors win when every Zombie is dead at once after a map hazard kill (e.g. the finale nuke).", _, true, 0.0, true, 1.0);
+    g_cvZombieHeavyFood   = CreateConVar("sm_rlze_zombie_heavy_food", "1", "Zombie Heavies keep their lunchbox secondary (Sandvich, Dalokohs, Steak...).", _, true, 0.0, true, 1.0);
 
     AutoExecConfig(true, "redline_ze_core");
     UpdateMapEligibility();
@@ -488,10 +496,26 @@ public void Frame_ApplyZombieLoadout(int userid)
         }
     }
 
-    // Keep melee for every Zombie and the permitted invisibility watch for Spies.
+    // Zombie Heavies may keep their lunchbox (Sandvich, Dalokohs, Steak, Fishcake, Banana...).
+    int keepSecondarySlot = -1;
+    if (g_cvZombieHeavyFood.BoolValue && TF2_GetPlayerClass(client) == TFClass_Heavy)
+    {
+        int secondary = GetPlayerWeaponSlot(client, TFWeaponSlot_Secondary);
+        if (secondary > MaxClients && IsValidEntity(secondary))
+        {
+            char classname[BUF_MED];
+            GetEntityClassname(secondary, classname, sizeof(classname));
+            if (StrContains(classname, "tf_weapon_lunchbox", false) == 0)
+            {
+                keepSecondarySlot = TFWeaponSlot_Secondary;
+            }
+        }
+    }
+
+    // Keep melee for every Zombie, the permitted invisibility watch for Spies, and Heavy food.
     for (int slot = 0; slot <= 7; slot++)
     {
-        if (slot == TFWeaponSlot_Melee || slot == spyWatchSlot)
+        if (slot == TFWeaponSlot_Melee || slot == spyWatchSlot || slot == keepSecondarySlot)
         {
             continue;
         }
@@ -502,6 +526,7 @@ public void Frame_ApplyZombieLoadout(int userid)
     }
 
     StripZombieWearableShields(client);
+    ReplaceMaxHealthDrainMelee(client);
 
     int melee = GetPlayerWeaponSlot(client, TFWeaponSlot_Melee);
     if (melee != -1)
@@ -538,6 +563,46 @@ void StripZombieWearableShields(int client)
             TF2_RemoveWearable(client, ent);
         }
     }
+}
+
+// GRU / Festive GRU / Bread Bite / Eviction Notice drain max health while active. On a 9000 HP Zombie
+// that drain wrecks their health pool, so Zombie Heavies get stock Fists instead.
+bool IsMaxHealthDrainMelee(int defIndex)
+{
+    return (defIndex == 239 || defIndex == 1084 || defIndex == 1100 || defIndex == 426);
+}
+
+void ReplaceMaxHealthDrainMelee(int client)
+{
+    if (TF2_GetPlayerClass(client) != TFClass_Heavy)
+    {
+        return;
+    }
+
+    int melee = GetPlayerWeaponSlot(client, TFWeaponSlot_Melee);
+    if (melee <= MaxClients || !IsValidEntity(melee)
+        || !HasEntProp(melee, Prop_Send, "m_iItemDefinitionIndex")
+        || !IsMaxHealthDrainMelee(GetEntProp(melee, Prop_Send, "m_iItemDefinitionIndex")))
+    {
+        return;
+    }
+
+    TF2_RemoveWeaponSlot(client, TFWeaponSlot_Melee);
+
+    int fists = CreateEntityByName("tf_weapon_fists");
+    if (fists == -1)
+    {
+        return;
+    }
+
+    SetEntProp(fists, Prop_Send, "m_iItemDefinitionIndex", 5);
+    SetEntProp(fists, Prop_Send, "m_bInitialized", 1);
+    SetEntProp(fists, Prop_Send, "m_iEntityQuality", 0);
+    SetEntProp(fists, Prop_Send, "m_iEntityLevel", 1);
+    DispatchSpawn(fists);
+    EquipPlayerWeapon(client, fists);
+
+    PrintToChat(client, "%s \x07EBEBEBThe GRU / Eviction Notice drain Zombie health, so you got stock \x07FFD700Fists\x07EBEBEB.", RLZE_CHAT_TAG);
 }
 
 void DestroyEngineerBuildings(int client)
@@ -612,6 +677,32 @@ public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, floa
         return Plugin_Changed;
     }
 
+    bool tauntKill = IsInstakillTaunt(damagecustom);
+
+    // Survivor hitting a Zombie
+    if (g_bIsZombie[victim] && !g_bIsZombie[attacker])
+    {
+        if (damagecustom == TF_CUSTOM_BACKSTAB && g_cvBackstabDamage.FloatValue > 0.0)
+        {
+            // Stock backstab = 2x current health as a crit; cap it so a stab is a big hit, not a kill
+            damagetype &= ~DMG_CRIT;
+            damage = g_cvBackstabDamage.FloatValue;
+            return Plugin_Changed;
+        }
+
+        // Survivor taunt kills keep their normal (high, usually 500) damage on Zombies, no instant kill
+        return Plugin_Continue;
+    }
+
+    // Zombie taunt-killing a Survivor infects instantly
+    if (tauntKill && g_cvTauntInstakill.BoolValue && g_bIsZombie[attacker] && !g_bIsZombie[victim]
+        && TF2_GetClientTeam(victim) == TFTeam_Blue)
+    {
+        damage = 0.0;
+        InfectPlayer(victim, attacker, false);
+        return Plugin_Handled;
+    }
+
     if (!g_bIsZombie[attacker] || g_bIsZombie[victim] || TF2_GetClientTeam(victim) != TFTeam_Blue)
     {
         return Plugin_Continue;
@@ -680,6 +771,23 @@ public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, floa
     }
 
     return result;
+}
+
+// Taunt kills that should kill outright. The Soldier Kamikaze (TF_CUSTOM_TAUNT_GRENADE) is left out on
+// purpose: it only deals its normal damage.
+bool IsInstakillTaunt(int damagecustom)
+{
+    switch (damagecustom)
+    {
+        case TF_CUSTOM_TAUNT_HADOUKEN, TF_CUSTOM_TAUNT_HIGH_NOON, TF_CUSTOM_TAUNT_GRAND_SLAM,
+             TF_CUSTOM_TAUNT_FENCING, TF_CUSTOM_TAUNT_ARROW_STAB, TF_CUSTOM_TAUNT_BARBARIAN_SWING,
+             TF_CUSTOM_TAUNT_UBERSLICE, TF_CUSTOM_TAUNT_ENGINEER_SMASH, TF_CUSTOM_TAUNT_ENGINEER_ARM,
+             TF_CUSTOM_TAUNT_ARMAGEDDON, TF_CUSTOM_TAUNT_ALLCLASS_GUITAR_RIFF, TF_CUSTOM_TAUNTATK_GASBLAST:
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 float GetZombieMeleeDamageCap(TFClassType zombieClass)
@@ -878,9 +986,51 @@ public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast
             RequestFrame(Frame_MoveEliminatedZombieToSpec, userid);
             PrintToChat(victim, "%s \x07FF4040Out of Zombie lives (%d/%d)! \x07EBEBEBYou will return next round.", RLZE_CHAT_TAG, g_iLivesUsed[victim], maxLives);
         }
+
+        // Killed by the map (finale nuke, kill pit...) rather than a player
+        int killer = GetClientOfUserId(event.GetInt("attacker"));
+        if (g_cvWorldWipeWin.BoolValue && killer == 0)
+        {
+            RequestFrame(Frame_CheckZombieWipe);
+        }
     }
 
     RequestFrame(Frame_CheckWinConditions);
+}
+
+// CS:S ZE rule: if every Zombie is dead at the same moment (the finale nuke), the Survivors win, even if
+// those Zombies still have lives left to respawn with.
+public void Frame_CheckZombieWipe()
+{
+    if (!g_bRoundActive || !g_bFirstInfectionDone)
+    {
+        return;
+    }
+
+    int aliveHumans = 0;
+    int aliveZombies = 0;
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (!IsClientInGame(i) || !IsPlayerAlive(i))
+        {
+            continue;
+        }
+        TFTeam team = TF2_GetClientTeam(i);
+        if (team == TFTeam_Blue)
+        {
+            aliveHumans++;
+        }
+        else if (team == TFTeam_Red)
+        {
+            aliveZombies++;
+        }
+    }
+
+    if (aliveZombies == 0 && aliveHumans > 0)
+    {
+        PrintToChatAll("%s \x0766CCFFEvery Zombie was wiped out! Survivors win!", RLZE_CHAT_TAG);
+        ForceTeamWin(TFTeam_Blue);
+    }
 }
 
 public Action Timer_RespawnDuringSetup(Handle timer, int userid)
