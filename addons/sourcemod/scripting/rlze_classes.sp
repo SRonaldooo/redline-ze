@@ -15,7 +15,7 @@ public Plugin myinfo =
     name        = "[Redline ZE] Special Class Kits & Tactical Leader",
     author      = RLZE_AUTHOR,
     description = "Engineer Mini-Sentry & metal regen, Spy Freeze Mines & Spy-cicle, Zombie ESP, and !vl Leader.",
-    version     = "1.2.0",
+    version     = "1.3.0",
     url         = "https://github.com/SRonaldooo/redline-ze"
 };
 
@@ -34,6 +34,9 @@ ConVar g_cvSpyMinesMax;
 ConVar g_cvMineRadius;
 ConVar g_cvMineSlowDur;
 ConVar g_cvZombieEsp;
+ConVar g_cvCloakDrainRate;
+ConVar g_cvPersonalTeleporters;
+ConVar g_cvLeaderCooldown;
 
 int    g_iBeamSprite = -1;
 int    g_iHaloSprite = -1;
@@ -44,6 +47,9 @@ int    g_iVoteTarget[MAXPLAYERS + 1];
 int    g_iMinesLeft[MAXPLAYERS + 1];
 bool   g_bMinesGrantedThisRound[MAXPLAYERS + 1];
 float  g_flNextMineDeploy[MAXPLAYERS + 1];
+float  g_flNextLeaderCmd[MAXPLAYERS + 1];
+float  g_flNextCloakWarning[MAXPLAYERS + 1];
+float  g_flNextBanNotice[MAXPLAYERS + 1];
 
 ArrayList g_hMines;
 
@@ -65,6 +71,9 @@ public void OnPluginStart()
     g_cvMineRadius      = CreateConVar("sm_rlze_mine_radius", "160.0", "Trigger and freeze radius for Spy Tripmines.", _, true, 60.0, true, 400.0);
     g_cvMineSlowDur     = CreateConVar("sm_rlze_mine_freeze_dur", "2.5", "Freeze-slow duration in seconds for Spy Tripmines.", _, true, 0.5, true, 8.0);
     g_cvZombieEsp       = CreateConVar("sm_rlze_zombie_esp", "1", "Show Survivor HP readout when Zombies aim at undisguised Survivors.", _, true, 0.0, true, 1.0);
+    g_cvCloakDrainRate  = CreateConVar("sm_rlze_cloak_drain_rate", "12.0", "Additional Spy cloak meter drained per second for Humans and Zombies.", _, true, 0.0, true, 50.0);
+    g_cvPersonalTeleporters = CreateConVar("sm_rlze_personal_teleporters", "1", "Restrict each Engineer teleporter to its living Human builder.", _, true, 0.0, true, 1.0);
+    g_cvLeaderCooldown  = CreateConVar("sm_rlze_leader_cooldown", "8.0", "Seconds between Tactical Leader voice-command beacon callouts.", _, true, 1.0, true, 60.0);
 
     AutoExecConfig(true, "redline_ze_classes");
 
@@ -75,6 +84,7 @@ public void OnPluginStart()
     HookEvent("teamplay_round_win", Event_RoundEnd, EventHookMode_PostNoCopy);
     HookEvent("teamplay_round_stalemate", Event_RoundEnd, EventHookMode_PostNoCopy);
     HookEvent("player_spawn", Event_PlayerSpawn);
+    HookEvent("post_inventory_application", Event_PostInventoryApplication);
     HookEvent("player_builtobject", Event_PlayerBuiltObject);
 
     AddCommandListener(Command_VoiceMenu, "voicemenu");
@@ -83,6 +93,7 @@ public void OnPluginStart()
     RegAdminCmd("sm_rlze_leader", AdminCmd_SetLeader, ADMFLAG_GENERIC, "sm_rlze_leader <#userid|name> - Force assign the Round Leader.");
 
     CreateTimer(2.0, Timer_EngiMetalRegen, _, TIMER_REPEAT);
+    CreateTimer(0.2, Timer_DrainSpyCloak, _, TIMER_REPEAT);
     CreateTimer(0.15, Timer_ScanFreezeMines, _, TIMER_REPEAT);
     CreateTimer(0.25, Timer_UpdateZombieEsp, _, TIMER_REPEAT);
 
@@ -93,10 +104,12 @@ public void OnPluginStart()
             OnClientPutInServer(i);
         }
     }
+    HookExistingTeleporters();
 }
 
 public void OnMapStart()
 {
+    HookExistingTeleporters();
     g_iBeamSprite = PrecacheModel("materials/sprites/laserbeam.vmt", true);
     g_iHaloSprite = PrecacheModel("materials/sprites/glow01.vmt", true);
     PrecacheModel("models/buildables/sapper_placed.mdl", true);
@@ -118,6 +131,9 @@ public void OnClientPutInServer(int client)
     g_iMinesLeft[client]      = 0;
     g_bMinesGrantedThisRound[client] = false;
     g_flNextMineDeploy[client] = 0.0;
+    g_flNextLeaderCmd[client] = 0.0;
+    g_flNextCloakWarning[client] = 0.0;
+    g_flNextBanNotice[client] = 0.0;
 
     SDKHook(client, SDKHook_OnTakeDamage, OnClientTakeDamage);
 }
@@ -169,6 +185,8 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
         return;
     }
 
+    RequestFrame(Frame_EnforceWeaponRules, GetClientUserId(client));
+
     if (RLZE_IsPlayerZombie(client)
         || TF2_GetPlayerClass(client) != TFClass_Spy
         || g_bMinesGrantedThisRound[client])
@@ -185,6 +203,130 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
     }
 }
 
+
+public void Event_PostInventoryApplication(Event event, const char[] name, bool dontBroadcast)
+{
+    int client = GetClientOfUserId(event.GetInt("userid"));
+    if (IsRedlineRound() && client > 0 && IsClientInGame(client) && IsPlayerAlive(client))
+    {
+        RequestFrame(Frame_EnforceWeaponRules, GetClientUserId(client));
+    }
+}
+
+public void Frame_EnforceWeaponRules(int userid)
+{
+    int client = GetClientOfUserId(userid);
+    if (client <= 0 || !IsClientInGame(client) || !IsPlayerAlive(client) || !IsRedlineRound())
+    {
+        return;
+    }
+
+    int activeWeapon = GetEntPropEnt(client, Prop_Send, "m_hActiveWeapon");
+    bool removedActive = false;
+    bool removedJumper = false;
+
+    for (int slot = 0; slot <= 7; slot++)
+    {
+        int weapon = GetPlayerWeaponSlot(client, view_as<TFWeaponSlot>(slot));
+        if (weapon <= MaxClients || !IsValidEntity(weapon)
+            || !HasEntProp(weapon, Prop_Send, "m_iItemDefinitionIndex"))
+        {
+            continue;
+        }
+
+        int defIdx = GetEntProp(weapon, Prop_Send, "m_iItemDefinitionIndex");
+        if (defIdx == 237 || defIdx == 265 || defIdx == 1179)
+        {
+            if (weapon == activeWeapon)
+            {
+                removedActive = true;
+            }
+            TF2_RemoveWeaponSlot(client, view_as<TFWeaponSlot>(slot));
+            removedJumper = true;
+        }
+    }
+
+    if (removedActive)
+    {
+        TFWeaponSlot preferredSlots[4] = { TFWeaponSlot_Melee, TFWeaponSlot_Secondary, TFWeaponSlot_Primary, TFWeaponSlot_PDA };
+        for (int i = 0; i < sizeof(preferredSlots); i++)
+        {
+            int candidate = GetPlayerWeaponSlot(client, preferredSlots[i]);
+            if (candidate > MaxClients && IsValidEntity(candidate))
+            {
+                SetEntPropEnt(client, Prop_Send, "m_hActiveWeapon", candidate);
+                break;
+            }
+        }
+    }
+
+    if (removedJumper && GetGameTime() >= g_flNextBanNotice[client])
+    {
+        PrintToChat(client, "%s Rocket Jumper, Sticky Jumper and Thermal Thruster are banned in Zombie Escape.", RLZE_CHAT_TAG);
+        g_flNextBanNotice[client] = GetGameTime() + 3.0;
+    }
+
+    if (TF2_GetPlayerClass(client) == TFClass_Spy)
+    {
+        int watch = GetPlayerWeaponSlot(client, TFWeaponSlot_PDA);
+        if (watch > MaxClients && IsValidEntity(watch)
+            && HasEntProp(watch, Prop_Send, "m_iItemDefinitionIndex")
+            && GetEntProp(watch, Prop_Send, "m_iItemDefinitionIndex") == 60)
+        {
+            SetEntPropFloat(client, Prop_Send, "m_flCloakMeter", 0.0);
+            TF2_RemoveCondition(client, TFCond_Cloaked);
+            WarnCloakAndDagger(client);
+        }
+    }
+}
+
+void WarnCloakAndDagger(int client)
+{
+    float now = GetGameTime();
+    if (now >= g_flNextCloakWarning[client])
+    {
+        PrintToChat(client, "%s Cloak and Dagger is disabled in ZE. Equip Stock Invis Watch or Dead Ringer.", RLZE_CHAT_TAG);
+        g_flNextCloakWarning[client] = now + 5.0;
+    }
+}
+
+public Action Timer_DrainSpyCloak(Handle timer)
+{
+    if (!IsRedlineRound())
+    {
+        return Plugin_Continue;
+    }
+
+    float drain = g_cvCloakDrainRate.FloatValue * 0.2;
+    if (drain <= 0.0)
+    {
+        return Plugin_Continue;
+    }
+
+    for (int client = 1; client <= MaxClients; client++)
+    {
+        if (!IsClientInGame(client) || !IsPlayerAlive(client)
+            || TF2_GetPlayerClass(client) != TFClass_Spy
+            || !TF2_IsPlayerInCondition(client, TFCond_Cloaked))
+        {
+            continue;
+        }
+
+        float meter = GetEntPropFloat(client, Prop_Send, "m_flCloakMeter") - drain;
+        if (meter <= 0.0)
+        {
+            SetEntPropFloat(client, Prop_Send, "m_flCloakMeter", 0.0);
+            TF2_RemoveCondition(client, TFCond_Cloaked);
+        }
+        else
+        {
+            SetEntPropFloat(client, Prop_Send, "m_flCloakMeter", meter);
+        }
+    }
+
+    return Plugin_Continue;
+}
+
 // ========================================================================
 // 1. Engineer Kit// ========================================================================
 // 1. Engineer Kit: True Pre-Spawn Mini-Sentry & Live HUD Metal Regen
@@ -192,10 +334,51 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
 
 public void OnEntityCreated(int entity, const char[] classname)
 {
+    if (StrEqual(classname, "obj_teleporter", false))
+    {
+        SDKHook(entity, SDKHook_StartTouch, OnTeleporterTouch);
+        SDKHook(entity, SDKHook_Touch, OnTeleporterTouch);
+    }
+
     if (IsRedlineRound() && g_cvForceMiniSentry != null && g_cvForceMiniSentry.BoolValue && StrEqual(classname, "obj_sentrygun", false))
     {
         SDKHook(entity, SDKHook_Spawn, OnSentrySpawnPre);
     }
+}
+
+void HookExistingTeleporters()
+{
+    int ent = -1;
+    while ((ent = FindEntityByClassname(ent, "obj_teleporter")) != -1)
+    {
+        SDKHook(ent, SDKHook_StartTouch, OnTeleporterTouch);
+        SDKHook(ent, SDKHook_Touch, OnTeleporterTouch);
+    }
+}
+
+public Action OnTeleporterTouch(int entity, int other)
+{
+    if (!g_cvPersonalTeleporters.BoolValue || !IsRedlineRound()
+        || other < 1 || other > MaxClients || !IsClientInGame(other))
+    {
+        return Plugin_Continue;
+    }
+
+    int builder = -1;
+    if (HasEntProp(entity, Prop_Send, "m_hBuilder"))
+    {
+        builder = GetEntPropEnt(entity, Prop_Send, "m_hBuilder");
+    }
+
+    if (other != builder || builder <= 0 || !IsClientInGame(builder) || !IsPlayerAlive(builder)
+        || TF2_GetPlayerClass(builder) != TFClass_Engineer
+        || TF2_GetClientTeam(builder) != TFTeam_Blue
+        || RLZE_IsPlayerZombie(other) || RLZE_IsPlayerZombie(builder))
+    {
+        return Plugin_Handled;
+    }
+
+    return Plugin_Continue;
 }
 
 public Action OnSentrySpawnPre(int entity)
@@ -297,50 +480,73 @@ public Action Timer_EngiMetalRegen(Handle timer)
 // 2. Spy Kit: Sapper Freeze Tripmines & Spy-cicle (#649) Backstab Freeze
 // ========================================================================
 
+
 public Action OnPlayerRunCmd(int client, int &buttons)
 {
-    if (!IsRedlineRound() || !IsClientInGame(client) || !IsPlayerAlive(client) || TF2_GetPlayerClass(client) != TFClass_Spy)
+    if (!IsRedlineRound() || !IsClientInGame(client) || !IsPlayerAlive(client))
     {
         return Plugin_Continue;
     }
 
-    if (LibraryExists("redline_ze") && RLZE_IsPlayerZombie(client))
+    Action result = Plugin_Continue;
+    if (TF2_GetPlayerClass(client) == TFClass_Spy)
     {
-        return Plugin_Continue;
+        int watch = GetPlayerWeaponSlot(client, TFWeaponSlot_PDA);
+        if (watch > MaxClients && IsValidEntity(watch)
+            && HasEntProp(watch, Prop_Send, "m_iItemDefinitionIndex")
+            && GetEntProp(watch, Prop_Send, "m_iItemDefinitionIndex") == 60)
+        {
+            if ((buttons & IN_ATTACK2) != 0)
+            {
+                buttons &= ~IN_ATTACK2;
+                result = Plugin_Changed;
+            }
+            SetEntPropFloat(client, Prop_Send, "m_flCloakMeter", 0.0);
+            if (TF2_IsPlayerInCondition(client, TFCond_Cloaked))
+            {
+                TF2_RemoveCondition(client, TFCond_Cloaked);
+            }
+            WarnCloakAndDagger(client);
+        }
+    }
+
+    if (TF2_GetPlayerClass(client) != TFClass_Spy || RLZE_IsPlayerZombie(client))
+    {
+        return result;
     }
 
     if ((buttons & (IN_ATTACK | IN_RELOAD)) == 0 || g_iMinesLeft[client] <= 0)
     {
-        return Plugin_Continue;
+        return result;
     }
 
     if ((GetEntityFlags(client) & FL_ONGROUND) == 0)
     {
-        return Plugin_Continue;
+        return result;
     }
 
     float now = GetGameTime();
     if (now < g_flNextMineDeploy[client])
     {
-        return Plugin_Continue;
+        return result;
     }
 
     int activeWep = GetEntPropEnt(client, Prop_Send, "m_hActiveWeapon");
     if (activeWep <= MaxClients || !IsValidEntity(activeWep))
     {
-        return Plugin_Continue;
+        return result;
     }
 
     char wepClass[BUF_MED];
     GetEntityClassname(activeWep, wepClass, sizeof(wepClass));
     if (StrContains(wepClass, "tf_weapon_builder", false) != 0 && StrContains(wepClass, "tf_weapon_sapper", false) != 0)
     {
-        return Plugin_Continue;
+        return result;
     }
 
     g_flNextMineDeploy[client] = now + 1.5;
     DeploySpyFreezeMine(client);
-    return Plugin_Continue;
+    return result;
 }
 
 void DeploySpyFreezeMine(int client)
@@ -563,6 +769,7 @@ void ResetLeaderState()
     for (int i = 1; i <= MaxClients; i++)
     {
         g_iVoteTarget[i] = 0;
+        g_flNextLeaderCmd[i] = 0.0;
     }
 }
 
@@ -711,6 +918,7 @@ void PromoteLeader(int client)
     }
 
     g_iLeaderClient = client;
+    g_flNextLeaderCmd[client] = 0.0;
     PrintToChatAll("%s \x07FFD700%N \x07EBEBEBis now the \x0766CCFFTactical Leader\x07EBEBEB! (Voice commands drop tactical rings)", RLZE_CHAT_TAG, client);
 }
 
@@ -747,6 +955,20 @@ public Action Command_VoiceMenu(int client, const char[] command, int argc)
 
     int cat = StringToInt(catStr);
     int sub = StringToInt(subStr);
+
+    bool isBeaconCommand = (cat == 0 && sub == 0) || (cat == 2 && sub == 0)
+        || (cat == 0 && sub == 2) || (cat == 1 && sub == 0);
+    if (!isBeaconCommand)
+    {
+        return Plugin_Continue;
+    }
+
+    float now = GetGameTime();
+    if (now < g_flNextLeaderCmd[client])
+    {
+        return Plugin_Continue;
+    }
+    g_flNextLeaderCmd[client] = now + g_cvLeaderCooldown.FloatValue;
 
     float pos[VEC3_LEN];
     GetClientAbsOrigin(client, pos);
