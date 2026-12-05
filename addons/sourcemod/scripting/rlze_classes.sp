@@ -241,7 +241,7 @@ public void Frame_EnforceWeaponRules(int userid)
             {
                 removedActive = true;
             }
-            TF2_RemoveWeaponSlot(client, view_as<TFWeaponSlot>(slot));
+            TF2_RemoveWeaponSlot(client, slot);
             removedJumper = true;
         }
     }
