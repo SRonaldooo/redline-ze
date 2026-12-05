@@ -3,7 +3,7 @@
 [![Build & Package](https://github.com/SRonaldooo/redline-ze/actions/workflows/build.yml/badge.svg)](https://github.com/SRonaldooo/redline-ze/actions)
 [![SourceMod 1.12+](https://img.shields.io/badge/SourceMod-1.12%2B%20(64--bit)-orange)](https://www.sourcemod.net/)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Release-v1.3.0-brightgreen)](https://github.com/SRonaldooo/redline-ze/releases)
+[![Version](https://img.shields.io/badge/Release-v1.3.1-brightgreen)](https://github.com/SRonaldooo/redline-ze/releases)
 
 **Redline: Zombie Escape (`Redline ZE`)** is a modular, modern 64-bit SourceMod plugin suite for **Team Fortress 2 Zombie Escape (`ze_*`)** dedicated servers, authored by **QuickStick**.
 
@@ -24,7 +24,10 @@ Redline ZE is split into four independent plugins communicating through a lightw
 
 ---
 
-## ✨ What's New in `v1.3.0`
+## ✨ What's New in `v1.3.1`
+
+* **v1.3.1 hotfix:** Corrects Spy watch detection by locating `tf_weapon_invis` in slots 0–7, lets Leader voice commands continue through to map-switch handlers during cooldown, keeps Spectators/Unassigned players out of outbreak conversion, and sends system-infected Zombies to RED spawn instead of leaving them inside BLU spawn.
+
 
 The 15-player playtest overhaul focuses on more consistent infection, stronger Survivor counterplay, and reducing public/server-side spam.
 
