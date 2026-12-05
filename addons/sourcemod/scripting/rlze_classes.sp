@@ -966,7 +966,7 @@ public Action Command_VoiceMenu(int client, const char[] command, int argc)
     float now = GetGameTime();
     if (now < g_flNextLeaderCmd[client])
     {
-        return Plugin_Continue;
+        return Plugin_Handled;
     }
     g_flNextLeaderCmd[client] = now + g_cvLeaderCooldown.FloatValue;
 
