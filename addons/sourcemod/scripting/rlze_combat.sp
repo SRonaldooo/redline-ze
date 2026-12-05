@@ -52,7 +52,7 @@ float g_flNextStuckUse[MAXPLAYERS + 1];
 
 float g_flFonPrevVel[MAXPLAYERS + 1][VEC3_LEN];
 bool  g_bFonPending[MAXPLAYERS + 1];
-float g_flScoutSpeedSet[MAXPLAYERS + 1];
+float g_flScoutSpeedAttr[MAXPLAYERS + 1];   // "move speed bonus" value we put on the player (1.0 = none)
 
 float g_flPreDamageVel[MAXPLAYERS + 1][VEC3_LEN];
 bool  g_bBlastJumpPending[MAXPLAYERS + 1];
@@ -182,7 +182,7 @@ public void OnClientPutInServer(int client)
 
     g_bFonPending[client]      = false;
     g_bBlastJumpPending[client] = false;
-    g_flScoutSpeedSet[client]  = 0.0;
+    g_flScoutSpeedAttr[client] = 1.0;
     g_bHasSafePos[client]      = false;
     g_flNextStuckUse[client]   = 0.0;
 
@@ -371,23 +371,48 @@ public Action Command_Stuck(int client, int args)
     return Plugin_Handled;
 }
 
-// Human Scouts: scale TF2's computed max speed once per recalculation (no compounding).
+// Human Scouts: slow them through a real TF2 attribute instead of overwriting m_flMaxspeed.
+// The attribute is networked, so the client predicts the same speed as the server (no rubber-banding).
+// tf2attributes doesn't run on 64-bit servers, so it is added through VScript.
 public void OnClientPostThinkPost(int client)
 {
-    if (!IsPlayerAlive(client) || TF2_GetPlayerClass(client) != TFClass_Scout || !IsRedlineEnabled()
-        || (LibraryExists("redline_ze") && RLZE_IsPlayerZombie(client)))
+    float want = 1.0;
+    if (IsPlayerAlive(client) && TF2_GetPlayerClass(client) == TFClass_Scout && IsRedlineEnabled()
+        && !(LibraryExists("redline_ze") && RLZE_IsPlayerZombie(client)))
+    {
+        want = g_cvScoutSpeedScale.FloatValue;
+    }
+
+    if (FloatAbs(want - g_flScoutSpeedAttr[client]) < 0.001)
     {
         return;
     }
 
+    float prev = g_flScoutSpeedAttr[client];
+    g_flScoutSpeedAttr[client] = want;
+    SetPlayerSpeedAttribute(client, want);
+
+    // TF2 recomputes max speed on its own schedule; scale the current value once so the change is immediate.
     float cur = GetEntPropFloat(client, Prop_Send, "m_flMaxspeed");
-    if (cur <= 1.0 || FloatAbs(cur - g_flScoutSpeedSet[client]) < 0.01)
+    if (IsPlayerAlive(client) && cur > 1.0 && prev > 0.0)
     {
-        return;
+        SetEntPropFloat(client, Prop_Send, "m_flMaxspeed", cur * want / prev);
     }
+}
 
-    g_flScoutSpeedSet[client] = cur * g_cvScoutSpeedScale.FloatValue;
-    SetEntPropFloat(client, Prop_Send, "m_flMaxspeed", g_flScoutSpeedSet[client]);
+void SetPlayerSpeedAttribute(int client, float value)
+{
+    char code[96];
+    if (FloatAbs(value - 1.0) < 0.001)
+    {
+        strcopy(code, sizeof(code), "self.RemoveCustomAttribute(\"move speed bonus\")");
+    }
+    else
+    {
+        FormatEx(code, sizeof(code), "self.AddCustomAttribute(\"move speed bonus\", %.3f, -1)", value);
+    }
+    SetVariantString(code);
+    AcceptEntityInput(client, "RunScriptCode");
 }
 
 // Force-of-Nature: after a shot fired while airborne, cut the upward part of the self-knockback.
@@ -528,6 +553,7 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
         g_iAirJumpsUsed[client] = 0;
         g_iPrevButtons[client] = 0;
         g_bHasSafePos[client] = false;
+        g_flScoutSpeedAttr[client] = 0.0;   // force a re-check (apply or remove) on the next think
     }
 
     if (!IsRedlineEnabled())
