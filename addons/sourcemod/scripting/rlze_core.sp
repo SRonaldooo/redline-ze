@@ -13,7 +13,7 @@ public Plugin myinfo =
     name        = "[Redline ZE] Core Infection & Round Engine",
     author      = RLZE_AUTHOR,
     description = "Redline: Zombie Escape core infection loop, Alpha Zombies, life caps, and round clock.",
-    version     = "1.3.0",
+    version     = "1.3.1",
     url         = ""
 };
 
@@ -345,7 +345,18 @@ void InfectNonSurvivorsAtOutbreak()
 {
     for (int client = 1; client <= MaxClients; client++)
     {
-        if (!IsClientInGame(client) || g_bWasHumanAtOutbreak[client] || g_bIsZombie[client] || g_bOutOfLives[client])
+        if (!IsClientInGame(client))
+        {
+            continue;
+        }
+
+        TFTeam team = TF2_GetClientTeam(client);
+        if (team != TFTeam_Blue && team != TFTeam_Red)
+        {
+            continue;
+        }
+
+        if (g_bWasHumanAtOutbreak[client] || g_bIsZombie[client] || g_bOutOfLives[client])
         {
             continue;
         }
@@ -401,7 +412,7 @@ void InfectPlayer(int victim, int attacker = 0, bool alpha = false, int humanSna
         TF2_RegeneratePlayer(victim);
     }
 
-    if (alpha)
+    if (alpha || attacker == 0)
     {
         TeleportToZombieSpawn(victim);
     }
