@@ -945,7 +945,8 @@ void GetEntityWorldBounds(int ent, float worldMin[VEC3_LEN], float worldMax[VEC3
     float origin[VEC3_LEN];
     float mins[VEC3_LEN];
     float maxs[VEC3_LEN];
-    GetEntPropVector(ent, Prop_Send, "m_vecOrigin", origin);
+    // World-space origin: m_vecOrigin is parent-relative for buttons parented to movers (elevators, trams, item carriers)
+    GetEntPropVector(ent, Prop_Data, "m_vecAbsOrigin", origin);
     GetEntPropVector(ent, Prop_Send, "m_vecMins", mins);
     GetEntPropVector(ent, Prop_Send, "m_vecMaxs", maxs);
 

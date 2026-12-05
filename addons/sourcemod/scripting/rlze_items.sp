@@ -56,6 +56,8 @@ int   g_iItemCarrier[MAX_ITEMS];
 int   g_iItemSprite[MAX_ITEMS];
 int   g_iItemOwner[MAX_ITEMS];
 float g_flItemUseNext[MAX_ITEMS];
+float g_flItemReadyAt[MAX_ITEMS];
+float g_flItemCooldown[MAX_ITEMS];
 float g_vItemLastPos[MAX_ITEMS][VEC3_LEN];
 
 float g_flNextHint[MAXPLAYERS + 1];
@@ -80,6 +82,7 @@ public void OnPluginStart()
     RegConsoleCmd("sm_useitem", Command_UseItem, "Use the map item you are holding.");
     RegConsoleCmd("sm_dropitem", Command_DropItem, "Drop the map item you are holding.");
     RegConsoleCmd("sm_drop", Command_DropItem, "Drop the map item you are holding.");
+    AddCommandListener(Listener_DropItem, "dropitem");
 
     CreateTimer(0.5, Timer_Maintain, _, TIMER_REPEAT);
 
@@ -163,6 +166,8 @@ void LoadItemProfile()
             g_iItemSprite[i]    = INVALID_ENT_REFERENCE;
             g_iItemOwner[i]     = 0;
             g_flItemUseNext[i]  = 0.0;
+            g_flItemReadyAt[i]  = 0.0;
+            g_flItemCooldown[i] = kv.GetFloat("cooldown", 0.0);
             g_iItemCount++;
         }
         while (kv.GotoNextKey());
@@ -218,6 +223,7 @@ void ResolveItems()
         }
 
         g_iItemOwner[i]   = 0;
+        g_flItemReadyAt[i] = 0.0;
         g_iItemCarrier[i] = INVALID_ENT_REFERENCE;
         g_iItemSprite[i]  = INVALID_ENT_REFERENCE;
 
@@ -453,6 +459,13 @@ void UseItem(int client)
         return;
     }
 
+    float cdLeft = g_flItemReadyAt[idx] - GetGameTime();
+    if (cdLeft > 0.0)
+    {
+        PrintToChat(client, "%s \x07FF5050%s is on cooldown (%ds).", RLZE_CHAT_TAG, g_sItemDisplay[idx], RoundToCeil(cdLeft));
+        return;
+    }
+
     float now = GetGameTime();
     if (now < g_flItemUseNext[idx])
     {
@@ -485,6 +498,10 @@ void UseItem(int client)
     if (pressed > 0)
     {
         PrintToChat(client, "%s Used %s.", RLZE_CHAT_TAG, g_sItemDisplay[idx]);
+        if (g_flItemCooldown[idx] > 0.0)
+        {
+            g_flItemReadyAt[idx] = GetGameTime() + g_flItemCooldown[idx];
+        }
     }
     else if (pressed == 0)
     {
@@ -713,7 +730,16 @@ public Action Timer_Maintain(Handle timer)
             SetHudTextParams(0.015, 0.42, 1.3, 255, 220, 60, 255, 0, 0.0, 0.0, 0.0);
             if (g_bItemAbility[i])
             {
-                ShowSyncHudText(owner, g_hItemHud, "ITEM: %s\n[%s] use   !drop to drop", g_sItemDisplay[i], keyName);
+                float remain = g_flItemReadyAt[i] - now;
+                if (remain > 0.0)
+                {
+                    SetHudTextParams(0.015, 0.42, 1.3, 255, 90, 90, 255, 0, 0.0, 0.0, 0.0);
+                    ShowSyncHudText(owner, g_hItemHud, "ITEM: %s\nCOOLDOWN: %ds   !drop to drop", g_sItemDisplay[i], RoundToCeil(remain));
+                }
+                else
+                {
+                    ShowSyncHudText(owner, g_hItemHud, "ITEM: %s\n[%s] READY   !drop to drop", g_sItemDisplay[i], keyName);
+                }
             }
             else
             {
@@ -722,4 +748,23 @@ public Action Timer_Maintain(Handle timer)
         }
     }
     return Plugin_Continue;
+}
+
+// TF2's built-in "Drop Item" key (default L) sends the console command "dropitem"; use it to drop a held map item
+public Action Listener_DropItem(int client, const char[] command, int argc)
+{
+    if (!g_cvEnabled.BoolValue || client < 1 || client > MaxClients || !IsClientInGame(client))
+    {
+        return Plugin_Continue;
+    }
+
+    int idx = GetHeldItem(client);
+    if (idx == -1)
+    {
+        return Plugin_Continue;
+    }
+
+    DropItem(idx);
+    PrintToChat(client, "%s \x07EBEBEBDropped \x07FFD700%s\x07EBEBEB.", RLZE_CHAT_TAG, g_sItemDisplay[idx]);
+    return Plugin_Handled;
 }
