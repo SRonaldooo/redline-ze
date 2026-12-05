@@ -113,6 +113,27 @@ public void OnAllPluginsLoaded()
     }
 }
 
+// An admin !unmute / !ungag also lifts the vote's map-long punishment, so it doesn't come back on reconnect
+public void BaseComm_OnClientMute(int client, bool muteState)
+{
+    ForgetVotePunishment(client, muteState, g_hMapMuted);
+}
+
+public void BaseComm_OnClientGag(int client, bool gagState)
+{
+    ForgetVotePunishment(client, gagState, g_hMapGagged);
+}
+
+void ForgetVotePunishment(int client, bool punished, StringMap store)
+{
+    char auth[BUF_MED];
+    if (!punished && client > 0 && IsClientInGame(client)
+        && GetClientAuthId(client, AuthId_Steam2, auth, sizeof(auth)))
+    {
+        store.Remove(auth);
+    }
+}
+
 public void OnLibraryAdded(const char[] name)
 {
     if (StrEqual(name, "basecomm"))

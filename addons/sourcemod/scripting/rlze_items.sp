@@ -89,14 +89,14 @@ public void OnPluginStart()
     CreateTimer(0.5, Timer_Maintain, _, TIMER_REPEAT);
 
     LoadItemProfile();
-    CreateTimer(1.0, Timer_ResolveItems);
+    CreateTimer(1.0, Timer_ResolveItems, _, TIMER_FLAG_NO_MAPCHANGE);
 }
 
 public void OnMapStart()
 {
     PrecacheModel("materials/sprites/glow01.vmt", true);
     LoadItemProfile();
-    CreateTimer(1.5, Timer_ResolveItems);
+    CreateTimer(1.5, Timer_ResolveItems, _, TIMER_FLAG_NO_MAPCHANGE);
 }
 
 public void OnPluginEnd()
@@ -282,11 +282,8 @@ bool IsHumanSurvivor(int client)
     {
         return false;
     }
-    if (!LibraryExists("redline_ze"))
-    {
-        return true;
-    }
-    return RLZE_IsEnabled() && !RLZE_IsPlayerZombie(client);
+    // Fail closed: no rlze_core means no item pickups
+    return LibraryExists("redline_ze") && RLZE_IsEnabled() && !RLZE_IsPlayerZombie(client);
 }
 
 int GetHeldItem(int client)
@@ -430,11 +427,16 @@ void PickupItem(int idx, int client)
         }
     }
 
-    // Carry: everything the map parented to the item now follows the holder
-    float zero[VEC3_LEN];
+    // Carry: everything the map parented to the item now follows the holder. Move the carrier onto
+    // the holder while still unparented, then parent: TeleportEntity on a parented entity sets its
+    // world position, so a zero teleport after SetParent would fling it to the map origin.
+    float holderPos[VEC3_LEN];
+    float holderAng[VEC3_LEN];
+    GetClientAbsOrigin(client, holderPos);
+    GetClientAbsAngles(client, holderAng);
+    TeleportEntity(carrier, holderPos, holderAng, NULL_VECTOR);
     SetVariantString("!activator");
     AcceptEntityInput(carrier, "SetParent", client);
-    TeleportEntity(carrier, zero, zero, NULL_VECTOR);
     SetItemVisible(idx, false);
 
     char keyName[BUF_SMALL];
@@ -767,7 +769,7 @@ public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
         }
         g_iItemOwner[i] = 0;
     }
-    CreateTimer(1.0, Timer_ResolveItems);
+    CreateTimer(1.0, Timer_ResolveItems, _, TIMER_FLAG_NO_MAPCHANGE);
 }
 
 void DropItemsOf(int client)

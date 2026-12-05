@@ -3,7 +3,7 @@
 [![Build & Package](https://github.com/SRonaldooo/redline-ze/actions/workflows/build.yml/badge.svg)](https://github.com/SRonaldooo/redline-ze/actions)
 [![SourceMod 1.12+](https://img.shields.io/badge/SourceMod-1.12%2B%20(64--bit)-orange)](https://www.sourcemod.net/)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Release-v1.3.3-brightgreen)](https://github.com/SRonaldooo/redline-ze/releases)
+[![Version](https://img.shields.io/badge/Release-v1.3.4-brightgreen)](https://github.com/SRonaldooo/redline-ze/releases)
 
 **Redline: Zombie Escape (`Redline ZE`)** is a modular, modern 64-bit SourceMod plugin suite for **Team Fortress 2 Zombie Escape (`ze_*`)** dedicated servers, authored by **QuickStick**.
 
@@ -18,13 +18,27 @@ Redline ZE is split into six independent plugins communicating through a lightwe
 | Plugin | File | Core Responsibilities |
 |---|---|---|
 | **Core Engine** | `rlze_core.smx` | Manages setup respawns and strict Outbreak team assignment, applies uniform player scale, prevents Human HP carryover, uses lethal-threshold melee infection, preserves Demoknight shields and Spy invis watches, and manages the round clock. |
-| **Map Bridge** | `rlze_mapbridge.smx` | Loads per-map profiles, handles **E / +use switches**, glows and boss HUD, provides owner-only flashlights and stage auto-win, and suppresses **VoiceSubtitle** and public `!command` / `/command` chat text without disabling the commands or voice audio. |
+| **Map Bridge** | `rlze_mapbridge.smx` | Loads per-map profiles, handles **E / +use switches**, glows and boss HUD, provides owner-only flashlights and stage auto-win, and suppresses **VoiceSubtitle** text and silent `/command` chat triggers (public `!commands` stay visible) without disabling the commands or voice audio. |
 | **Map Items** | `rlze_items.smx` | Pickup / use / drop of ported CS:S map items (carrier prop + pickup relay, middle-click or `!item` to use, `!drop` to drop), glowing orbs and a left-side item HUD. |
 | **Player Votes** | `rlze_votes.smx` | Player-started `!voteslay`, `!votemute` (voice), `!votegag` (chat) and `!votekick` with a pass ratio, a minimum Yes count, cooldowns, admin immunity and a temporary rejoin block after a kick. |
 | **Combat & Physics** | `rlze_combat.smx` | Adds stronger knockback and oncoming-momentum arrest, syringe pin-stalls, faster ladder climbing/strafe, Sniper melee wall-climb, Human Pyro airblast cooldown, fall-damage reduction, Atomizer limits, and infinite ammo. |
 | **Class Kits & Leader** | `rlze_classes.smx` | Adds Jumper/Jetpack bans, faster Spy cloak drain and Cloak-and-Dagger blocking, builder-only Human Engineer teleporters, existing Engineer/Spy kits, Zombie ESP, and an **8-second Tactical Leader beacon cooldown**. |
 
 ---
+
+## ✨ What's New in `v1.3.4`
+
+* **Last Survivor buff (`rlze_core`):** The last Survivor standing gets `+585` HP, mini-crits and `2s` of uber, with the announcer's last-man line (`sm_rlze_lasthuman`, `_hp`, `_uber`).
+* **Turn stuns (`rlze_core`):** A Survivor infected in place can't move or attack for `3s` (`sm_rlze_infect_stun`), so fresh Zombies can't chain-infect. Alpha Zombies are stunned and ubered for `3s` after spawning, giving Survivors a head start (`sm_rlze_alpha_spawn_stun`).
+* **No spawn-room hiding (`rlze_core`):** At the outbreak, BLU respawn rooms and their walls are removed and resupply cabinets are disabled (`sm_rlze_strip_spawnrooms`).
+* **Alpha leave protection (`rlze_core`):** Alpha Zombies can't `kill`, `explode` or go to spectator during the round (`sm_rlze_block_zombie_suicide`: `1` Alphas, `2` all Zombies). If the last Zombie disconnects or spectates, a random Survivor becomes the new Alpha instead of the Survivors winning (`sm_rlze_alpha_replace`). `jointeam` no longer strips Alpha status.
+* **Fixes:**
+  * Blast-jump damage caps now also hold for jumps that would have been lethal (`rlze_combat`).
+  * Map buttons can no longer be pressed through walls (`rlze_mapbridge`).
+  * Picked-up items are moved onto the holder before parenting, so they can't be flung to the map origin (`rlze_items`).
+  * An admin `!unmute` / `!ungag` now also clears a vote mute/gag, so it doesn't return on reconnect (`rlze_votes`).
+* **Server hygiene:** Server settings Redline changes (`tf_weapon_criticals`, `mp_flashlight`, `sv_allow_point_servercommand`, `tf_scout_air_dash_count`, ...) are restored to their previous values on non-ZE maps and when a plugin unloads. Every module now switches off if `rlze_core` is missing. Freeze mines and the Scout speed attribute are cleaned up on unload, and reloading `rlze_core` mid-round rebuilds who is a Zombie from the RED team.
+* **Tooling:** The porter downloads maps over HTTPS only and prints each download's SHA-256. CI uses the pinned compiler with no fallback and gives write access only to the tag release job.
 
 ## ✨ What's New in `v1.3.3`
 
@@ -258,7 +272,7 @@ The filename must match the map's canonical name (without `.bsp`). Each file use
 }
 ```
 
-`ignore_buttons` is a comma-separated list of targetnames excluded from Redline's glow and manual switch activation. `boss_counters` identifies named `math_counter` entities whose `OutValue` output supplies boss HP; `boss_breakables` identifies shootable breakables that should display that boss counter. `human_only_buttons` defaults to `1`, and `stage_autowin` can force the fallback on (`1`) or off (`0`); omit it to use the global `sm_rlze_stage_autowin` ConVar. Values inside `convars` are applied only for the current map and restored to their pre-profile values at map end. The infection setup ConVar is named `sm_rlze_setup_time` in the core plugin.
+`ignore_buttons` is a comma-separated list of targetnames excluded from Redline's glow and manual switch activation. `boss_counters` identifies named `math_counter` entities whose `OutValue` output supplies boss HP; `boss_breakables` identifies shootable breakables that should display that boss counter. `human_only_buttons` defaults to `0` (Zombies can press map buttons, as in CS:S ZE); set it to `1` on maps where an early Zombie press would strand the Survivors, and `stage_autowin` can force the fallback on (`1`) or off (`0`); omit it to use the global `sm_rlze_stage_autowin` ConVar. Values inside `convars` are applied only for the current map and restored to their pre-profile values at map end. The infection setup ConVar is named `sm_rlze_setup_time` in the core plugin.
 
 After editing the active map's profile, a config admin can run `sm_rlze_reloadprofile` to reload it without changing maps. The repository includes starter profiles for `ze_metro_world_v1_2_tf2` and `ze_no_title_tf2_v1`.
 
@@ -284,7 +298,12 @@ redline-ze/
 │   ├── rlze_classes.sp                        # Engi/Spy ZE kits, Zombie ESP & !vl Tactical Leader
 │   ├── rlze_items.sp                          # Ported CS:S map items: pickup (E), use (Mouse3 / !item), drop (L / !drop)
 │   └── rlze_votes.sp                          # Player votes: !voteslay, !votemute, !votegag, !votekick
+├── tools/
+│   ├── css2tf2_porter.py                      # CS:S → TF2 BSP porter (entities, assets, map profile)
+│   ├── port_map.sh                            # Download + port + deploy wrapper
+│   └── audit_missing.py                       # Lists assets a ported map still lacks
 ├── build.sh                                   # Local Linux/WSL compilation helper
+├── CLAUDE.md                                  # Contributor / agent guide (build, versioning, deploy)
 ├── LICENSE                                    # GNU General Public License v3.0
 └── README.md
 ```

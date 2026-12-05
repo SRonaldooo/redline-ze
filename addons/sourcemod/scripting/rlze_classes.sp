@@ -15,7 +15,7 @@ public Plugin myinfo =
     name        = "[Redline ZE] Special Class Kits & Tactical Leader",
     author      = RLZE_AUTHOR,
     description = "Engineer Mini-Sentry & metal regen, Spy Freeze Mines & Spy-cicle, Zombie ESP, and !vl Leader.",
-    version     = "1.3.3",
+    version     = "1.3.4",
     url         = "https://github.com/SRonaldooo/redline-ze"
 };
 
@@ -161,6 +161,12 @@ public void OnClientDisconnect(int client)
         g_iLeaderClient = 0;
         PrintToChatAll("%s The Tactical Leader disconnected. Type \x07FFD700!vl \x07EBEBEBto elect a new Leader!", RLZE_CHAT_TAG);
     }
+}
+
+// A reload would otherwise orphan the placed mine props (the new instance can't track them)
+public void OnPluginEnd()
+{
+    ClearAllMines();
 }
 
 public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)

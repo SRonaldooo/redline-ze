@@ -13,7 +13,7 @@ public Plugin myinfo =
     name        = "[Redline ZE] Core Infection & Round Engine",
     author      = RLZE_AUTHOR,
     description = "Redline: Zombie Escape core infection loop, Alpha Zombies, life caps, and round clock.",
-    version     = "1.3.3",
+    version     = "1.3.4",
     url         = ""
 };
 
@@ -41,6 +41,8 @@ ConVar g_cvAlphaSpawnStun;
 ConVar g_cvStripSpawnRooms;
 
 bool g_bLastHumanDone;
+bool g_bLateLoad;
+StringMap g_hCvarOriginals;
 
 #define SND_LAST_HUMAN "vo/announcer_am_lastmanalive01.mp3"
 
@@ -82,6 +84,7 @@ bool g_bWasHumanAtOutbreak[MAXPLAYERS + 1];
 
 public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max)
 {
+    g_bLateLoad = late;
     CreateNative("RLZE_IsEnabled", Native_IsEnabled);
     CreateNative("RLZE_IsPlayerZombie", Native_IsPlayerZombie);
     CreateNative("RLZE_IsAlphaZombie", Native_IsAlphaZombie);
@@ -125,6 +128,7 @@ public void OnPluginStart()
 
     AutoExecConfig(true, "redline_ze_core");
     UpdateMapEligibility();
+    g_hCvarOriginals = new StringMap();
 
     g_hHudSetup = CreateHudSynchronizer();
 
@@ -149,6 +153,52 @@ public void OnPluginStart()
             OnClientPutInServer(i);
         }
     }
+
+    if (g_bLateLoad)
+    {
+        RebuildRoundStateAfterReload();
+    }
+}
+
+public void OnPluginEnd()
+{
+    RLZE_RestoreConVars(g_hCvarOriginals);
+}
+
+// Hot reload mid-round: rebuild round / Zombie state from the live teams instead of starting blank.
+// Alpha status and lives used are lost (everyone on RED counts as a regular Zombie).
+void RebuildRoundStateAfterReload()
+{
+    if (!IsModEnabled() || GameRules_GetProp("m_bInWaitingForPlayers") == 1
+        || GameRules_GetRoundState() != RoundState_RoundRunning)
+    {
+        return;
+    }
+
+    g_bRoundActive = true;
+    int zombies = 0;
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && TF2_GetClientTeam(i) == TFTeam_Red)
+        {
+            g_bIsZombie[i] = true;
+            g_iZombieMaxHP[i] = g_cvZombieHP.IntValue;
+            zombies++;
+        }
+    }
+
+    if (zombies > 0)
+    {
+        g_bFirstInfectionDone = true;
+        LogMessage("Reloaded mid-round: restored %d Zombie(s) from RED.", zombies);
+    }
+    else
+    {
+        // Still in setup: restart the outbreak countdown
+        g_iSetupCountdown = g_cvSetupTime.IntValue;
+        CreateTimer(1.0, Timer_SetupCountdown, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
+        LogMessage("Reloaded during setup: outbreak countdown restarted.");
+    }
 }
 
 public void OnMapStart()
@@ -166,18 +216,18 @@ public void OnMapStart()
 
 public void OnConfigsExecuted()
 {
+    // Server settings are put back to their pre-Redline values on non-ZE maps and on unload
     if (!IsModEnabled())
     {
-        SetConVarSafeInt("tf_avoidteammates", 1);
-        SetConVarSafeInt("tf_avoidteammates_pushaway", 1);
+        RLZE_RestoreConVars(g_hCvarOriginals);
         return;
     }
 
-    SetConVarSafeInt("mp_autoteambalance", 0);
-    SetConVarSafeInt("mp_teams_unbalance_limit", 0);
-    SetConVarSafeInt("tf_weapon_criticals", 0);
-    SetConVarSafeInt("tf_avoidteammates", 1);
-    SetConVarSafeInt("tf_avoidteammates_pushaway", 0);
+    RLZE_OverrideConVar(g_hCvarOriginals, "mp_autoteambalance", "0");
+    RLZE_OverrideConVar(g_hCvarOriginals, "mp_teams_unbalance_limit", "0");
+    RLZE_OverrideConVar(g_hCvarOriginals, "tf_weapon_criticals", "0");
+    RLZE_OverrideConVar(g_hCvarOriginals, "tf_avoidteammates", "1");
+    RLZE_OverrideConVar(g_hCvarOriginals, "tf_avoidteammates_pushaway", "0");
 }
 
 public void OnClientPutInServer(int client)
@@ -1521,15 +1571,6 @@ void SendInfectionFade(int client)
         bf.WriteByte(50);
         bf.WriteByte(90);
         EndMessage();
-    }
-}
-
-void SetConVarSafeInt(const char[] name, int value)
-{
-    ConVar cv = FindConVar(name);
-    if (cv != null)
-    {
-        cv.SetInt(value);
     }
 }
 

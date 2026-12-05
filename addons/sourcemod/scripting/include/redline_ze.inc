@@ -3,7 +3,7 @@
 #endif
 #define _redline_ze_included
 
-#define RLZE_VERSION        "1.3.3"
+#define RLZE_VERSION        "1.3.4"
 #define RLZE_AUTHOR         "QuickStick"
 #define RLZE_CHAT_TAG       "\x07FF3B3B[Redline]\x07EBEBEB"
 
@@ -70,6 +70,45 @@ forward void RLZE_OnFirstInfection();
  * Fired whenever a player is infected (initial wave or melee hit).
  */
 forward void RLZE_OnPlayerInfected(int victim, int attacker, bool alpha);
+
+/**
+ * Sets a server ConVar, remembering its value from before Redline first touched it so
+ * RLZE_RestoreConVars() can put it back (non-ZE map, plugin unload). Missing ConVars are ignored.
+ */
+stock void RLZE_OverrideConVar(StringMap originals, const char[] name, const char[] value)
+{
+    ConVar cv = FindConVar(name);
+    if (cv == null)
+    {
+        return;
+    }
+
+    char current[BUF_MED];
+    cv.GetString(current, sizeof(current));
+    originals.SetString(name, current, false); // keep the first (pre-Redline) value
+    cv.SetString(value);
+}
+
+/**
+ * Restores every ConVar recorded by RLZE_OverrideConVar() and forgets them.
+ */
+stock void RLZE_RestoreConVars(StringMap originals)
+{
+    StringMapSnapshot snap = originals.Snapshot();
+    char name[BUF_MED];
+    char value[BUF_MED];
+    for (int i = 0; i < snap.Length; i++)
+    {
+        snap.GetKey(i, name, sizeof(name));
+        ConVar cv = FindConVar(name);
+        if (cv != null && originals.GetString(name, value, sizeof(value)))
+        {
+            cv.SetString(value);
+        }
+    }
+    delete snap;
+    originals.Clear();
+}
 
 public SharedPlugin __pl_redline_ze =
 {

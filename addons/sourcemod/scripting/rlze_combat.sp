@@ -13,7 +13,7 @@ public Plugin myinfo =
     name        = "[Redline ZE] Combat, Knockback & Movement Physics",
     author      = RLZE_AUTHOR,
     description = "Redline ZE knockback scaling, Scout Atomizer jump cap, CS:S ladder movement, stun immunity, blast nerf, and infinite ammo.",
-    version     = "1.3.3",
+    version     = "1.3.4",
     url         = "https://github.com/SRonaldooo/redline-ze"
 };
 
@@ -27,6 +27,7 @@ ConVar g_cvBlastSelfDmgFloor;
 ConVar g_cvBlastSelfDmgWall;
 ConVar g_cvInfiniteAmmo;
 ConVar g_cvScoutAtomizerOnly;
+StringMap g_hCvarOriginals;
 ConVar g_cvLadders;
 ConVar g_cvLadderSpeed;
 ConVar g_cvLadderStrafe;
@@ -78,6 +79,7 @@ float g_flNextAirblastHint[MAXPLAYERS + 1];
 
 public void OnPluginStart()
 {
+    g_hCvarOriginals = new StringMap();
     g_cvKbScale           = CreateConVar("sm_rlze_kb_scale", "10.0", "Base Zombie knockback multiplier per damage point.", _, true, 0.1, true, 20.0);
     g_cvKbHeavyMult       = CreateConVar("sm_rlze_kb_heavy_mult", "0.50", "Knockback multiplier on Zombie Heavy (0.50 = 50% resist).", _, true, 0.1, true, 2.0);
     g_cvKbSentryMult      = CreateConVar("sm_rlze_kb_sentry_mult", "0.35", "Knockback multiplier for Sentry Guns to prevent sky-launches.", _, true, 0.05, true, 2.0);
@@ -127,50 +129,65 @@ public void OnPluginStart()
     }
 }
 
+// Fail closed: without rlze_core (missing, failed, mid-reload) none of the combat rules apply.
 bool IsRedlineEnabled()
 {
-    return (!LibraryExists("redline_ze") || RLZE_IsEnabled());
+    return (LibraryExists("redline_ze") && RLZE_IsEnabled());
 }
 
 // Scouts get 0 native air jumps; The Atomizer's own +1 air-dash attribute then gives exactly one
 // (double jump). Setting the replicated cvar keeps client prediction in sync (no phantom 2nd jump).
 void ApplyScoutAirDashCap()
 {
-    ConVar cvDash = FindConVar("tf_scout_air_dash_count");
-    if (cvDash != null)
+    if (IsRedlineEnabled() && g_cvScoutAtomizerOnly.BoolValue)
     {
-        cvDash.SetInt((IsRedlineEnabled() && g_cvScoutAtomizerOnly.BoolValue) ? 0 : 1);
+        RLZE_OverrideConVar(g_hCvarOriginals, "tf_scout_air_dash_count", "0");
     }
 }
 
 public void OnScoutAtomizerCvarChanged(ConVar convar, const char[] oldValue, const char[] newValue)
 {
-    ApplyScoutAirDashCap();
+    if (convar.BoolValue)
+    {
+        ApplyScoutAirDashCap();
+    }
+    else
+    {
+        ConVar cvDash = FindConVar("tf_scout_air_dash_count");
+        char orig[BUF_TINY];
+        if (cvDash != null && g_hCvarOriginals.GetString("tf_scout_air_dash_count", orig, sizeof(orig)))
+        {
+            cvDash.SetString(orig);
+            g_hCvarOriginals.Remove("tf_scout_air_dash_count");
+        }
+    }
 }
 
 public void OnPluginEnd()
 {
-    ConVar cvDash = FindConVar("tf_scout_air_dash_count");
-    if (cvDash != null)
+    RLZE_RestoreConVars(g_hCvarOriginals);
+
+    // Don't leave the Scout speed attribute on players after unload
+    for (int i = 1; i <= MaxClients; i++)
     {
-        cvDash.SetInt(1);
+        if (IsClientInGame(i) && FloatAbs(g_flScoutSpeedAttr[i] - 1.0) >= 0.001 && g_flScoutSpeedAttr[i] > 0.0)
+        {
+            SetPlayerSpeedAttribute(i, 1.0);
+            g_flScoutSpeedAttr[i] = 1.0;
+        }
     }
 }
 
 public void OnConfigsExecuted()
 {
-    ApplyScoutAirDashCap();
-
     if (!IsRedlineEnabled())
     {
+        RLZE_RestoreConVars(g_hCvarOriginals);
         return;
     }
 
-    ConVar cvFixedSpread = FindConVar("tf_use_fixed_weaponspreads");
-    if (cvFixedSpread != null)
-    {
-        cvFixedSpread.SetInt(1);
-    }
+    ApplyScoutAirDashCap();
+    RLZE_OverrideConVar(g_hCvarOriginals, "tf_use_fixed_weaponspreads", "1");
 }
 
 public void OnClientPutInServer(int client)
@@ -1056,6 +1073,15 @@ public Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, floa
         // self-damage reduction and the jump push stay stock before our impulse scale.
         g_iBlastPreHealth[victim] = GetClientHealth(victim);
         g_flBlastDmgCap[victim] = IsFloorBlast(victim, damagePosition) ? g_cvBlastSelfDmgFloor.FloatValue : g_cvBlastSelfDmgWall.FloatValue;
+
+        // A hit that could kill never reaches the Post refund (victim is dead by then), so clamp it
+        // here instead. Only lethal-range hits lose a bit of push; normal jumps keep the stock impulse.
+        float cap = g_flBlastDmgCap[victim];
+        if (cap > 0.0 && damage > cap && damage >= float(g_iBlastPreHealth[victim]))
+        {
+            damage = cap;
+            return Plugin_Changed;
+        }
         return Plugin_Continue;
     }
 

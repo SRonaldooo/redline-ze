@@ -62,11 +62,12 @@ else
         BZ2_TMP="$RAW_MAPS_DIR/${CLEAN_NAME}.bsp.bz2"
         echo "[*] Downloading ${CLEAN_NAME}.bsp.bz2 from CS:S FastDL mirrors..."
         if ! curl -fL "https://main.fastdl.me/maps/${CLEAN_NAME}.bsp.bz2" -o "$BZ2_TMP" && \
-           ! curl -fL "http://fastdl.unloze.com/css_ze/maps/${CLEAN_NAME}.bsp.bz2" -o "$BZ2_TMP"; then
+           ! curl -fL "https://fastdl.unloze.com/css_ze/maps/${CLEAN_NAME}.bsp.bz2" -o "$BZ2_TMP"; then
             rm -f "$BZ2_TMP"
             echo "[!] Could not find '${CLEAN_NAME}.bsp.bz2' on public mirrors. Check exact CS:S map name!"
             exit 1
         fi
+        echo "[*] Downloaded SHA-256 (record it for this map): $(sha256sum "$BZ2_TMP" | cut -d' ' -f1)"
         echo "[*] Extracting ${CLEAN_NAME}.bsp..."
         bunzip2 -f "$BZ2_TMP"
     fi

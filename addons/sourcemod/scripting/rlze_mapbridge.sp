@@ -22,7 +22,7 @@ public Plugin myinfo =
     name        = "[Redline ZE] Map Bridge, Stage Timers & Entity Glows",
     author      = RLZE_AUTHOR,
     description = "Map-Profile loader, Survivor E/+use switches, F-key !fl flashlight, stage auto-win, HUD timers & 3D glows.",
-    version     = "1.3.3",
+    version     = "1.3.4",
     url         = "https://github.com/SRonaldooo/redline-ze"
 };
 
@@ -37,6 +37,7 @@ ConVar g_cvGlowEntities;
 ConVar g_cvAnnounceButtons;
 ConVar g_cvHudTimers;
 ConVar g_cvAllowPointServerCmd;
+StringMap g_hCvarOriginals;
 ConVar g_cvFlashlight;
 ConVar g_cvFlashlightRange;
 ConVar g_cvStageAutoWin;
@@ -81,6 +82,7 @@ float        g_flLastMapSayTime;
 
 public void OnPluginStart()
 {
+    g_hCvarOriginals = new StringMap();
     g_cvGlowEntities        = CreateConVar("sm_rlze_entity_glows", "1", "Spawn glowing Green orbs on usable buttons and highlight shootable breakables Yellow.", _, true, 0.0, true, 1.0);
     g_cvAnnounceButtons     = CreateConVar("sm_rlze_announce_buttons", "1", "Announce in chat when a Survivor triggers a map switch.", _, true, 0.0, true, 1.0);
     g_cvHudTimers           = CreateConVar("sm_rlze_hud_timers", "1", "Parse map 'say' countdowns into live HUD timers.", _, true, 0.0, true, 1.0);
@@ -194,13 +196,15 @@ public void OnPluginEnd()
 {
     CancelStageWinTimer();
     RestoreOverriddenConVars();
+    RLZE_RestoreConVars(g_hCvarOriginals);
     CleanupButtonSprites();
     CleanupAllFlashlights();
 }
 
+// Fail closed: without rlze_core the map bridge (and its server settings) stays off.
 bool IsRedlineEnabled()
 {
-    return (!LibraryExists("redline_ze") || RLZE_IsEnabled());
+    return (LibraryExists("redline_ze") && RLZE_IsEnabled());
 }
 
 bool IsClientZombieSafe(int client)
@@ -504,30 +508,22 @@ public Action Command_ReloadProfile(int client, int args)
 
 public void OnConfigsExecuted()
 {
-    ConVar cvUse        = FindConVar("tf_allow_player_use");
-    ConVar cvServerCmd  = FindConVar("sv_allow_point_servercommand");
-    ConVar cvFlashlight = FindConVar("mp_flashlight");
+    // Pre-Redline values come back on non-ZE maps and on unload
+    if (!IsRedlineEnabled())
+    {
+        RLZE_RestoreConVars(g_hCvarOriginals);
+        return;
+    }
 
-    if (IsRedlineEnabled())
+    RLZE_OverrideConVar(g_hCvarOriginals, "tf_allow_player_use", "1");
+    RLZE_OverrideConVar(g_hCvarOriginals, "mp_flashlight", "1");
+    if (g_cvAllowPointServerCmd.BoolValue)
     {
-        if (cvUse != null)
-        {
-            cvUse.SetInt(1);
-        }
-        if (cvFlashlight != null)
-        {
-            cvFlashlight.SetInt(1);
-        }
-        if (cvServerCmd != null && g_cvAllowPointServerCmd.BoolValue)
-        {
-            cvServerCmd.SetString("always");
-        }
-        ApplyProfileConVars();
+        // Ported CS:S maps drive HUD timers / messages through point_servercommand "say".
+        // This lets map entities run server commands: only host maps you trust.
+        RLZE_OverrideConVar(g_hCvarOriginals, "sv_allow_point_servercommand", "always");
     }
-    else if (cvServerCmd != null && g_cvAllowPointServerCmd.BoolValue)
-    {
-        cvServerCmd.SetString("official");
-    }
+    ApplyProfileConVars();
 }
 
 public void OnMapStart()
@@ -1056,7 +1052,7 @@ int FindAimedButton(int client, const char[] classname)
         NormalizeVector(toCenter, toCenter);
 
         float dot = GetVectorDotProduct(fwd, toCenter);
-        if (dot > bestDot)
+        if (dot > bestDot && IsButtonReachable(client, ent, eyePos, closest))
         {
             bestDot = dot;
             bestEnt = ent;
@@ -1064,6 +1060,22 @@ int FindAimedButton(int client, const char[] classname)
     }
 
     return bestEnt;
+}
+
+// No pressing through walls: trace to the nearest point of the button's bounds. Only brush geometry
+// blocks (MASK_SOLID_BRUSHONLY), so a prop a button is wrapped around doesn't hide it.
+bool IsButtonReachable(int client, int button, const float eyePos[VEC3_LEN], const float target[VEC3_LEN])
+{
+    Handle trace = TR_TraceRayFilterEx(eyePos, target, MASK_SOLID_BRUSHONLY, RayType_EndPoint, TraceFilter_IgnorePlayers, client);
+    bool reachable = true;
+    if (TR_DidHit(trace) && TR_GetEntityIndex(trace) != button)
+    {
+        float hitPos[VEC3_LEN];
+        TR_GetEndPosition(hitPos, trace);
+        reachable = (GetVectorDistance(hitPos, target) <= 4.0);
+    }
+    delete trace;
+    return reachable;
 }
 
 void GetEntityWorldBounds(int ent, float worldMin[VEC3_LEN], float worldMax[VEC3_LEN], float center[VEC3_LEN])
