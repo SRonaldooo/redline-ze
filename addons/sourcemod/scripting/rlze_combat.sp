@@ -31,6 +31,28 @@ ConVar g_cvLadderStrafe;
 ConVar g_cvSniperClimb;
 ConVar g_cvAirblastCooldown;
 ConVar g_cvFallDamageScale;
+ConVar g_cvScoutSpeedScale;
+ConVar g_cvFonBoostScale;
+ConVar g_cvBowExplosion;
+ConVar g_cvBowExplosionDmg;
+ConVar g_cvBowExplosionRadius;
+
+#define ITEM_FORCE_OF_NATURE       45
+#define ITEM_FESTIVE_FORCE_NATURE  1078
+#define BOW_EXPLOSION_SND          "weapons/explode1.wav"
+
+float g_vLastSafePos[MAXPLAYERS + 1][VEC3_LEN];
+bool  g_bHasSafePos[MAXPLAYERS + 1];
+float g_flNextStuckUse[MAXPLAYERS + 1];
+
+#define STUCK_COOLDOWN             8.0
+#define STUCK_SEARCH_MAX_RADIUS    192.0
+#define STUCK_SEARCH_STEP          16.0
+#define STUCK_SEARCH_ANGLES        12
+
+float g_flFonPrevVel[MAXPLAYERS + 1][VEC3_LEN];
+bool  g_bFonPending[MAXPLAYERS + 1];
+float g_flScoutSpeedSet[MAXPLAYERS + 1];
 
 float g_flPreDamageVel[MAXPLAYERS + 1][VEC3_LEN];
 int   g_iSpawnPrimaryAmmo[MAXPLAYERS + 1];
@@ -56,16 +78,26 @@ public void OnPluginStart()
     g_cvLadders           = CreateConVar("sm_rlze_ladders", "1", "Enable CS:S func_ladder climbing movement.", _, true, 0.0, true, 1.0);
     g_cvLadderSpeed       = CreateConVar("sm_rlze_ladder_speed", "310.0", "Vertical movement speed on CS:S func_ladders.", _, true, 100.0, true, 600.0);
     g_cvLadderStrafe      = CreateConVar("sm_rlze_ladder_strafe", "190.0", "Horizontal movement speed while strafing on ladders.", _, true, 0.0, true, 400.0);
-    g_cvSniperClimb       = CreateConVar("sm_rlze_sniper_climb", "1", "Allow Human Snipers to wall-climb with melee swings.", _, true, 0.0, true, 1.0);
+    g_cvSniperClimb       = CreateConVar("sm_rlze_sniper_climb", "1", "Allow Zombie Snipers (not Humans) to wall-climb with melee swings.", _, true, 0.0, true, 1.0);
     g_cvAirblastCooldown  = CreateConVar("sm_rlze_airblast_cooldown", "3.5", "Minimum time between Human Pyro airblasts.", _, true, 0.5, true, 15.0);
     g_cvFallDamageScale   = CreateConVar("sm_rlze_falldamage_scale", "0.25", "Fall damage multiplier for Human Survivors (Zombies take none).", _, true, 0.0, true, 1.0);
 
+    g_cvScoutSpeedScale    = CreateConVar("sm_rlze_scout_speed_scale", "0.85", "Speed multiplier for Human Scouts (1.0 = stock TF2 Scout speed).", _, true, 0.5, true, 1.5);
+    g_cvFonBoostScale      = CreateConVar("sm_rlze_fon_boost_scale", "0.55", "Scales the upward self-push from Force-of-Nature shots while airborne (1.0 = stock).", _, true, 0.0, true, 1.0);
+    g_cvBowExplosion       = CreateConVar("sm_rlze_bow_explosion", "1", "Human Huntsman / Fortified Compound arrows explode on impact.", _, true, 0.0, true, 1.0);
+    g_cvBowExplosionDmg    = CreateConVar("sm_rlze_bow_explosion_damage", "90.0", "Explosion damage dealt to Zombies in radius by bow arrows.", _, true, 0.0, true, 500.0);
+    g_cvBowExplosionRadius = CreateConVar("sm_rlze_bow_explosion_radius", "170.0", "Explosion radius of bow arrows in Hammer units.", _, true, 40.0, true, 500.0);
+
     AutoExecConfig(true, "redline_ze_combat");
+    g_cvScoutAtomizerOnly.AddChangeHook(OnScoutAtomizerCvarChanged);
 
     HookEvent("player_spawn", Event_PlayerSpawn);
     HookEvent("player_death", Event_PlayerDeath);
 
     CreateTimer(1.0, Timer_RefillHumanAmmo, _, TIMER_REPEAT);
+    CreateTimer(0.5, Timer_RecordSafePositions, _, TIMER_REPEAT);
+
+    RegConsoleCmd("sm_stuck", Command_Stuck, "Free yourself when stuck in a prop or wall.");
 
     for (int i = 1; i <= MaxClients; i++)
     {
@@ -81,8 +113,35 @@ bool IsRedlineEnabled()
     return (!LibraryExists("redline_ze") || RLZE_IsEnabled());
 }
 
+// Scouts get 0 native air jumps; The Atomizer's own +1 air-dash attribute then gives exactly one
+// (double jump). Setting the replicated cvar keeps client prediction in sync (no phantom 2nd jump).
+void ApplyScoutAirDashCap()
+{
+    ConVar cvDash = FindConVar("tf_scout_air_dash_count");
+    if (cvDash != null)
+    {
+        cvDash.SetInt((IsRedlineEnabled() && g_cvScoutAtomizerOnly.BoolValue) ? 0 : 1);
+    }
+}
+
+public void OnScoutAtomizerCvarChanged(ConVar convar, const char[] oldValue, const char[] newValue)
+{
+    ApplyScoutAirDashCap();
+}
+
+public void OnPluginEnd()
+{
+    ConVar cvDash = FindConVar("tf_scout_air_dash_count");
+    if (cvDash != null)
+    {
+        cvDash.SetInt(1);
+    }
+}
+
 public void OnConfigsExecuted()
 {
+    ApplyScoutAirDashCap();
+
     if (!IsRedlineEnabled())
     {
         return;
@@ -108,8 +167,298 @@ public void OnClientPutInServer(int client)
     g_flNextAirblastHint[client] = 0.0;
     SetEntityGravity(client, 1.0);
 
+    g_bFonPending[client]      = false;
+    g_flScoutSpeedSet[client]  = 0.0;
+    g_bHasSafePos[client]      = false;
+    g_flNextStuckUse[client]   = 0.0;
+
     SDKHook(client, SDKHook_OnTakeDamage, OnClientTakeDamage);
     SDKHook(client, SDKHook_OnTakeDamagePost, OnClientTakeDamagePost);
+    SDKHook(client, SDKHook_PostThinkPost, OnClientPostThinkPost);
+}
+
+public void OnMapStart()
+{
+    PrecacheSound(BOW_EXPLOSION_SND, true);
+}
+
+// ========================================================================
+// !stuck - free players trapped in props / glitched into walls
+// ========================================================================
+
+public bool TraceFilter_StuckCheck(int entity, int contentsMask, any data)
+{
+    return entity > MaxClients && entity != data;
+}
+
+bool IsHullBlocked(int client, const float pos[VEC3_LEN])
+{
+    float mins[VEC3_LEN];
+    float maxs[VEC3_LEN];
+    GetEntPropVector(client, Prop_Send, "m_vecMins", mins);
+    GetEntPropVector(client, Prop_Send, "m_vecMaxs", maxs);
+
+    Handle tr = TR_TraceHullFilterEx(pos, pos, mins, maxs, MASK_PLAYERSOLID, TraceFilter_StuckCheck, client);
+    bool blocked = TR_DidHit(tr);
+    delete tr;
+    return blocked;
+}
+
+bool HasGroundBelow(int client, const float pos[VEC3_LEN])
+{
+    float down[VEC3_LEN];
+    down[AXIS_X] = pos[AXIS_X];
+    down[AXIS_Y] = pos[AXIS_Y];
+    down[AXIS_Z] = pos[AXIS_Z] - 160.0;
+
+    Handle tr = TR_TraceRayFilterEx(pos, down, MASK_PLAYERSOLID, RayType_EndPoint, TraceFilter_StuckCheck, client);
+    bool hit = TR_DidHit(tr);
+    delete tr;
+    return hit;
+}
+
+bool FindFreeSpotNear(int client, const float origin[VEC3_LEN], float dest[VEC3_LEN])
+{
+    float zOffsets[5] = { 0.0, 20.0, 40.0, 64.0, -20.0 };
+
+    for (float radius = STUCK_SEARCH_STEP; radius <= STUCK_SEARCH_MAX_RADIUS; radius += STUCK_SEARCH_STEP)
+    {
+        for (int z = 0; z < sizeof(zOffsets); z++)
+        {
+            for (int a = 0; a < STUCK_SEARCH_ANGLES; a++)
+            {
+                float ang = (6.2831853 / float(STUCK_SEARCH_ANGLES)) * float(a);
+                float cand[VEC3_LEN];
+                cand[AXIS_X] = origin[AXIS_X] + (Cosine(ang) * radius);
+                cand[AXIS_Y] = origin[AXIS_Y] + (Sine(ang) * radius);
+                cand[AXIS_Z] = origin[AXIS_Z] + zOffsets[z];
+
+                if (!IsHullBlocked(client, cand) && HasGroundBelow(client, cand))
+                {
+                    dest = cand;
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+public Action Timer_RecordSafePositions(Handle timer)
+{
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (!IsClientInGame(i) || !IsPlayerAlive(i) || g_bOnLadder[i]
+            || (GetEntityFlags(i) & FL_ONGROUND) == 0)
+        {
+            continue;
+        }
+
+        float pos[VEC3_LEN];
+        GetClientAbsOrigin(i, pos);
+        if (!IsHullBlocked(i, pos))
+        {
+            g_vLastSafePos[i] = pos;
+            g_bHasSafePos[i]  = true;
+        }
+    }
+    return Plugin_Continue;
+}
+
+public Action Command_Stuck(int client, int args)
+{
+    if (client < 1 || !IsClientInGame(client))
+    {
+        return Plugin_Handled;
+    }
+
+    if (!IsPlayerAlive(client))
+    {
+        PrintToChat(client, "%s \x07EBEBEBYou must be alive to use \x07FFD700!stuck\x07EBEBEB.", RLZE_CHAT_TAG);
+        return Plugin_Handled;
+    }
+
+    float now = GetGameTime();
+    if (now < g_flNextStuckUse[client])
+    {
+        PrintToChat(client, "%s \x07EBEBEB!stuck is on cooldown (\x07FFD700%.0fs\x07EBEBEB).", RLZE_CHAT_TAG, g_flNextStuckUse[client] - now);
+        return Plugin_Handled;
+    }
+
+    float pos[VEC3_LEN];
+    GetClientAbsOrigin(client, pos);
+    if (!IsHullBlocked(client, pos))
+    {
+        PrintToChat(client, "%s \x07EBEBEBYou don't appear to be stuck. Try moving first, then use \x07FFD700!stuck\x07EBEBEB again.", RLZE_CHAT_TAG);
+        return Plugin_Handled;
+    }
+
+    float dest[VEC3_LEN];
+    bool found = FindFreeSpotNear(client, pos, dest);
+    if (!found && g_bHasSafePos[client])
+    {
+        dest  = g_vLastSafePos[client];
+        found = true;
+    }
+
+    if (!found)
+    {
+        PrintToChat(client, "%s \x07FF5050No free space found nearby. Ask an admin or wait for the next round.", RLZE_CHAT_TAG);
+        return Plugin_Handled;
+    }
+
+    float stopVel[VEC3_LEN];
+    TeleportEntity(client, dest, NULL_VECTOR, stopVel);
+    g_flNextStuckUse[client] = now + STUCK_COOLDOWN;
+    PrintToChat(client, "%s \x07EBEBEBYou have been freed.", RLZE_CHAT_TAG);
+    return Plugin_Handled;
+}
+
+// Human Scouts: scale TF2's computed max speed once per recalculation (no compounding).
+public void OnClientPostThinkPost(int client)
+{
+    if (!IsPlayerAlive(client) || TF2_GetPlayerClass(client) != TFClass_Scout || !IsRedlineEnabled()
+        || (LibraryExists("redline_ze") && RLZE_IsPlayerZombie(client)))
+    {
+        return;
+    }
+
+    float cur = GetEntPropFloat(client, Prop_Send, "m_flMaxspeed");
+    if (cur <= 1.0 || FloatAbs(cur - g_flScoutSpeedSet[client]) < 0.01)
+    {
+        return;
+    }
+
+    g_flScoutSpeedSet[client] = cur * g_cvScoutSpeedScale.FloatValue;
+    SetEntPropFloat(client, Prop_Send, "m_flMaxspeed", g_flScoutSpeedSet[client]);
+}
+
+// Force-of-Nature: after a shot fired while airborne, cut the upward part of the self-knockback.
+void HandleForceOfNature(int client, int buttons)
+{
+    if (g_bFonPending[client])
+    {
+        g_bFonPending[client] = false;
+        float vel[VEC3_LEN];
+        GetEntPropVector(client, Prop_Data, "m_vecVelocity", vel);
+        float dz = vel[AXIS_Z] - g_flFonPrevVel[client][AXIS_Z];
+        if (dz > 0.0)
+        {
+            vel[AXIS_Z] = g_flFonPrevVel[client][AXIS_Z] + (dz * g_cvFonBoostScale.FloatValue);
+            TeleportEntity(client, NULL_VECTOR, NULL_VECTOR, vel);
+        }
+    }
+
+    if ((buttons & IN_ATTACK) == 0 || TF2_GetPlayerClass(client) != TFClass_Scout
+        || (GetEntityFlags(client) & FL_ONGROUND) != 0)
+    {
+        return;
+    }
+
+    int weapon = GetEntPropEnt(client, Prop_Send, "m_hActiveWeapon");
+    if (weapon <= MaxClients || !IsValidEntity(weapon))
+    {
+        return;
+    }
+
+    int def = GetEntProp(weapon, Prop_Send, "m_iItemDefinitionIndex");
+    if ((def == ITEM_FORCE_OF_NATURE || def == ITEM_FESTIVE_FORCE_NATURE)
+        && GetGameTime() >= GetEntPropFloat(weapon, Prop_Send, "m_flNextPrimaryAttack"))
+    {
+        GetEntPropVector(client, Prop_Data, "m_vecVelocity", g_flFonPrevVel[client]);
+        g_bFonPending[client] = true;
+    }
+}
+
+public void OnEntityCreated(int entity, const char[] classname)
+{
+    if (entity > MaxClients && StrEqual(classname, "tf_projectile_arrow"))
+    {
+        SDKHook(entity, SDKHook_StartTouch, OnArrowStartTouch);
+    }
+}
+
+public Action OnArrowStartTouch(int arrow, int other)
+{
+    if (!g_cvBowExplosion.BoolValue || !IsRedlineEnabled() || !LibraryExists("redline_ze"))
+    {
+        return Plugin_Continue;
+    }
+
+    int owner = GetEntPropEnt(arrow, Prop_Send, "m_hOwnerEntity");
+    if (owner < 1 || owner > MaxClients || !IsClientInGame(owner) || !IsPlayerAlive(owner)
+        || RLZE_IsPlayerZombie(owner) || other == owner)
+    {
+        return Plugin_Continue;
+    }
+
+    if (other > MaxClients)
+    {
+        char otherCls[BUF_MED];
+        GetEntityClassname(other, otherCls, sizeof(otherCls));
+        if (StrContains(otherCls, "trigger_") == 0 || StrContains(otherCls, "func_ladder") == 0)
+        {
+            return Plugin_Continue;
+        }
+    }
+
+    int launcher = GetEntPropEnt(arrow, Prop_Send, "m_hOriginalLauncher");
+    if (launcher <= MaxClients || !IsValidEntity(launcher))
+    {
+        return Plugin_Continue;
+    }
+
+    char wepCls[BUF_MED];
+    GetEntityClassname(launcher, wepCls, sizeof(wepCls));
+    if (!StrEqual(wepCls, "tf_weapon_compound_bow"))
+    {
+        return Plugin_Continue;
+    }
+
+    float pos[VEC3_LEN];
+    GetEntPropVector(arrow, Prop_Send, "m_vecOrigin", pos);
+    SDKUnhook(arrow, SDKHook_StartTouch, OnArrowStartTouch);
+    DoBowExplosion(owner, launcher, pos);
+    return Plugin_Continue;
+}
+
+void DoBowExplosion(int owner, int launcher, const float pos[VEC3_LEN])
+{
+    float radius = g_cvBowExplosionRadius.FloatValue;
+    float dmg    = g_cvBowExplosionDmg.FloatValue;
+
+    for (int z = 1; z <= MaxClients; z++)
+    {
+        if (!IsClientInGame(z) || !IsPlayerAlive(z) || !RLZE_IsPlayerZombie(z))
+        {
+            continue;
+        }
+
+        float zPos[VEC3_LEN];
+        GetClientAbsOrigin(z, zPos);
+        zPos[AXIS_Z] += 40.0;
+        if (GetVectorDistance(pos, zPos) > radius)
+        {
+            continue;
+        }
+
+        SDKHooks_TakeDamage(z, owner, owner, dmg, DMG_BLAST, launcher, NULL_VECTOR, pos);
+    }
+
+    EmitSoundToAll(BOW_EXPLOSION_SND, SOUND_FROM_WORLD, SNDCHAN_AUTO, SNDLEVEL_NORMAL, SND_NOFLAGS, 0.8, SNDPITCH_NORMAL, -1, pos);
+
+    int fx = CreateEntityByName("info_particle_system");
+    if (fx != -1)
+    {
+        DispatchKeyValue(fx, "effect_name", "ExplosionCore_MidAir");
+        TeleportEntity(fx, pos, NULL_VECTOR, NULL_VECTOR);
+        DispatchSpawn(fx);
+        ActivateEntity(fx);
+        AcceptEntityInput(fx, "Start");
+        SetVariantString("OnUser1 !self:Kill::1.5:1");
+        AcceptEntityInput(fx, "AddOutput");
+        AcceptEntityInput(fx, "FireUser1");
+    }
 }
 
 public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast)
@@ -121,6 +470,7 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
         ResetPlayerLadderState(client);
         g_iAirJumpsUsed[client] = 0;
         g_iPrevButtons[client] = 0;
+        g_bHasSafePos[client] = false;
     }
 
     if (!IsRedlineEnabled())
@@ -233,6 +583,12 @@ public Action OnPlayerRunCmd(int client, int &buttons)
         }
         g_iPrevButtons[client] = buttons;
         return runResult;
+    }
+
+    if (IsRedlineEnabled() && g_cvFonBoostScale.FloatValue < 1.0
+        && !(LibraryExists("redline_ze") && RLZE_IsPlayerZombie(client)))
+    {
+        HandleForceOfNature(client, buttons);
     }
 
     bool wasOnLadder = g_bOnLadder[client];
@@ -745,8 +1101,8 @@ void TryApplyWeaponStun(int victim, int attacker, int weapon, int inflictor)
 public Action TF2_CalcIsAttackCritical(int client, int weapon, char[] weaponname, bool &result)
 {
     if (!g_cvSniperClimb.BoolValue || !IsRedlineEnabled() || !LibraryExists("redline_ze")
-        || !IsClientInGame(client) || !IsPlayerAlive(client) || RLZE_IsPlayerZombie(client)
-        || TF2_GetClientTeam(client) != TFTeam_Blue || TF2_GetPlayerClass(client) != TFClass_Sniper
+        || !IsClientInGame(client) || !IsPlayerAlive(client) || !RLZE_IsPlayerZombie(client)
+        || TF2_GetPlayerClass(client) != TFClass_Sniper
         || weapon != GetPlayerWeaponSlot(client, TFWeaponSlot_Melee))
     {
         return Plugin_Continue;
@@ -794,7 +1150,7 @@ public void Frame_ApplySniperClimb(int userid)
     int client = GetClientOfUserId(userid);
     if (client <= 0 || !IsClientInGame(client) || !IsPlayerAlive(client)
         || TF2_GetPlayerClass(client) != TFClass_Sniper
-        || (LibraryExists("redline_ze") && RLZE_IsPlayerZombie(client)))
+        || !LibraryExists("redline_ze") || !RLZE_IsPlayerZombie(client))
     {
         return;
     }

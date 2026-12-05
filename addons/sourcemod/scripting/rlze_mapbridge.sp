@@ -670,8 +670,8 @@ void EnsureFlashlightEntity(int client)
         return;
     }
 
-    DispatchKeyValue(light, "_light", "250 250 235 255");
-    DispatchKeyValue(light, "brightness", "5");
+    DispatchKeyValue(light, "_light", "200 200 185 255");
+    DispatchKeyValue(light, "brightness", "2");
     DispatchKeyValueFloat(light, "spotlight_radius", 320.0);
     DispatchKeyValueFloat(light, "distance", 480.0);
     DispatchKeyValue(light, "inner_cone", "45");
@@ -707,6 +707,7 @@ void UpdateClientFlashlightPos(int client)
         g_iFlashlightRef[client] = INVALID_ENT_REFERENCE;
         return;
     }
+
 
     float eyePos[VEC3_LEN];
     float eyeAng[VEC3_LEN];
@@ -1260,6 +1261,8 @@ public Action Timer_SetupMapEntities(Handle timer)
     SetupMapBreakables("func_breakable");
     SetupMapBreakables("func_physbox");
     SetupMapBreakables("func_physbox_multiplayer");
+    SetupMapBreakables("prop_physics");
+    SetupMapBreakables("prop_physics_multiplayer");
 
     SetupBossMathCounters();
 
@@ -1296,7 +1299,7 @@ void SetupMapButtons(const char[] classname)
     }
 }
 
-int SpawnButtonGlowSprite(int buttonEnt, const char[] rgbColor)
+int SpawnButtonGlowSprite(int buttonEnt, const char[] rgbColor, float scale = 0.45)
 {
     int sprite = CreateEntityByName("env_sprite");
     if (sprite == -1)
@@ -1313,7 +1316,7 @@ int SpawnButtonGlowSprite(int buttonEnt, const char[] rgbColor)
     DispatchKeyValue(sprite, "rendermode", "9");
     DispatchKeyValue(sprite, "renderamt", "215");
     DispatchKeyValue(sprite, "rendercolor", rgbColor);
-    DispatchKeyValue(sprite, "scale", "0.45");
+    DispatchKeyValueFloat(sprite, "scale", scale);
     DispatchKeyValue(sprite, "GlowProxySize", "16.0");
     DispatchSpawn(sprite);
     ActivateEntity(sprite);
@@ -1359,6 +1362,13 @@ void SetupMapBreakables(const char[] classname)
         {
             SetEntityRenderMode(ent, RENDER_TRANSCOLOR);
             SetEntityRenderColor(ent, 255, 235, 50, 255);
+
+            // Yellow glow orb so planks / gates / barricades are easy to spot (skip boss HP dummies)
+            if (ent > 0 && ent < MAX_EDICT_LIMIT && hp < DUMMY_BOSS_HP_THRESHOLD
+                && !IsEntityNameInProfileList(ent, g_hProfileBossBreakables))
+            {
+                g_iButtonSpriteRef[ent] = SpawnButtonGlowSprite(ent, "255 215 40", 0.7);
+            }
         }
     }
 }
