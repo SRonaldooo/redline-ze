@@ -1,0 +1,719 @@
+#pragma semicolon 1
+#pragma newdecls required
+
+#include <sourcemod>
+#include <sdktools>
+#include <sdkhooks>
+#include <tf2>
+#include <tf2_stocks>
+#include <redline_ze>
+
+public Plugin myinfo =
+{
+    name        = "[Redline ZE] Map Items",
+    author      = RLZE_AUTHOR,
+    description = "Pick up, hold and use ported CS:S map items (E key / !item) - TF2 version of entWatch-style items.",
+    version     = RLZE_VERSION,
+    url         = "https://github.com/SRonaldooo/redline-ze"
+};
+
+// ========================================================================
+// How it works
+//
+// The CS:S->TF2 porter replaces every item weapon (weapon_elite etc.) with a prop_dynamic "carrier" of the
+// same targetname, converts the weapon's OnPlayerPickup outputs onto a logic_relay named <item>_rlze_pickup,
+// and lists the item in the map profile ("items" block). This plugin:
+//   * lets a Human Survivor pick up the nearest free carrier with E (MEDIC! voice key),
+//   * fires the pickup relay with the player as !activator (map tags the holder, plays effects...),
+//   * parents the carrier to the player so everything the map parented to the item follows the holder,
+//   * lets the holder use the item with E / !item by pressing the item's child func_button(s),
+//   * drops the item where the holder died / was infected / left.
+// ========================================================================
+
+#define MAX_ITEMS          64
+#define ITEM_MAX_HELD      1
+
+ConVar g_cvEnabled;
+ConVar g_cvRange;
+ConVar g_cvUseCooldown;
+ConVar g_cvUseKey;
+
+Handle g_hItemHud;
+int    g_iPrevButtons[MAXPLAYERS + 1];
+
+#define USEKEY_E        0
+#define USEKEY_RELOAD   1
+#define USEKEY_MOUSE3   2
+
+int   g_iItemCount;
+char  g_sItemName[MAX_ITEMS][BUF_MED];
+char  g_sItemDisplay[MAX_ITEMS][BUF_MED];
+char  g_sItemRelay[MAX_ITEMS][BUF_MED];
+char  g_sItemButtons[MAX_ITEMS][BUF_TEXT];
+bool  g_bItemAbility[MAX_ITEMS];
+bool  g_bItemTemplated[MAX_ITEMS];
+int   g_iItemCarrier[MAX_ITEMS];
+int   g_iItemSprite[MAX_ITEMS];
+int   g_iItemOwner[MAX_ITEMS];
+float g_flItemUseNext[MAX_ITEMS];
+float g_vItemLastPos[MAX_ITEMS][VEC3_LEN];
+
+float g_flNextHint[MAXPLAYERS + 1];
+
+public void OnPluginStart()
+{
+    g_cvEnabled     = CreateConVar("sm_rlze_items", "1", "Enable map items (pickup / hold / use of ported CS:S ZE items).", _, true, 0.0, true, 1.0);
+    g_cvRange       = CreateConVar("sm_rlze_item_range", "110.0", "Maximum distance to pick up a map item with E.", _, true, 40.0, true, 300.0);
+    g_cvUseCooldown = CreateConVar("sm_rlze_item_use_cooldown", "0.8", "Minimum seconds between item activations by one holder (the map adds its own cooldowns).", _, true, 0.1, true, 10.0);
+
+    g_cvUseKey      = CreateConVar("sm_rlze_item_use_key", "1", "Key that uses a held item: 0 = E (shares the map-button key, can misfire), 1 = Reload (R), 2 = Mouse3 (middle click). E always picks items up.", _, true, 0.0, true, 2.0);
+
+    AutoExecConfig(true, "redline_ze_items");
+
+    g_hItemHud = CreateHudSynchronizer();
+
+    HookEvent("teamplay_round_start", Event_RoundStart, EventHookMode_PostNoCopy);
+    HookEvent("player_death", Event_PlayerDeath);
+
+    AddCommandListener(Command_VoiceMenu, "voicemenu");
+    RegConsoleCmd("sm_item", Command_UseItem, "Use the map item you are holding.");
+    RegConsoleCmd("sm_useitem", Command_UseItem, "Use the map item you are holding.");
+    RegConsoleCmd("sm_dropitem", Command_DropItem, "Drop the map item you are holding.");
+    RegConsoleCmd("sm_drop", Command_DropItem, "Drop the map item you are holding.");
+
+    CreateTimer(0.5, Timer_Maintain, _, TIMER_REPEAT);
+
+    LoadItemProfile();
+    CreateTimer(1.0, Timer_ResolveItems);
+}
+
+public void OnMapStart()
+{
+    PrecacheModel("materials/sprites/glow01.vmt", true);
+    LoadItemProfile();
+    CreateTimer(1.5, Timer_ResolveItems);
+}
+
+public void OnPluginEnd()
+{
+    for (int i = 0; i < g_iItemCount; i++)
+    {
+        if (g_iItemOwner[i] != 0)
+        {
+            DropItem(i);
+        }
+    }
+}
+
+// ========================================================================
+// Profile loading & entity resolution
+// ========================================================================
+
+void StrToLowerInPlace(char[] str)
+{
+    for (int i = 0; str[i] != '\0'; i++)
+    {
+        str[i] = CharToLower(str[i]);
+    }
+}
+
+void LoadItemProfile()
+{
+    g_iItemCount = 0;
+
+    char mapName[BUF_MED];
+    GetCurrentMap(mapName, sizeof(mapName));
+    GetMapDisplayName(mapName, mapName, sizeof(mapName));
+    StrToLowerInPlace(mapName);
+
+    char cfgPath[PLATFORM_MAX_PATH];
+    BuildPath(Path_SM, cfgPath, sizeof(cfgPath), "configs/redline_ze/maps/%s.cfg", mapName);
+    if (!FileExists(cfgPath))
+    {
+        return;
+    }
+
+    KeyValues kv = new KeyValues("MapProfile");
+    if (!kv.ImportFromFile(cfgPath))
+    {
+        delete kv;
+        return;
+    }
+
+    if (kv.JumpToKey("items") && kv.GotoFirstSubKey())
+    {
+        do
+        {
+            if (g_iItemCount >= MAX_ITEMS)
+            {
+                break;
+            }
+
+            int i = g_iItemCount;
+            char type[BUF_SMALL];
+            kv.GetSectionName(g_sItemName[i], sizeof(g_sItemName[]));
+            kv.GetString("display", g_sItemDisplay[i], sizeof(g_sItemDisplay[]), g_sItemName[i]);
+            kv.GetString("pickup_relay", g_sItemRelay[i], sizeof(g_sItemRelay[]), "");
+            kv.GetString("buttons", g_sItemButtons[i], sizeof(g_sItemButtons[]), "");
+            kv.GetString("type", type, sizeof(type), "ability");
+
+            g_bItemAbility[i]   = StrEqual(type, "ability", false);
+            g_bItemTemplated[i] = (kv.GetNum("templated", 0) != 0);
+            g_iItemCarrier[i]   = INVALID_ENT_REFERENCE;
+            g_iItemSprite[i]    = INVALID_ENT_REFERENCE;
+            g_iItemOwner[i]     = 0;
+            g_flItemUseNext[i]  = 0.0;
+            g_iItemCount++;
+        }
+        while (kv.GotoNextKey());
+    }
+
+    delete kv;
+
+    if (g_iItemCount > 0)
+    {
+        LogMessage("[Redline ZE Items] Loaded %d map item(s) for '%s'.", g_iItemCount, mapName);
+    }
+}
+
+int FindEntByName(const char[] classname, const char[] name)
+{
+    int ent = -1;
+    char buf[BUF_MED];
+    while ((ent = FindEntityByClassname(ent, classname)) != -1)
+    {
+        GetEntPropString(ent, Prop_Data, "m_iName", buf, sizeof(buf));
+        if (StrEqual(buf, name, false))
+        {
+            return ent;
+        }
+    }
+    return -1;
+}
+
+int FindButtonByName(const char[] name)
+{
+    int ent = FindEntByName("func_button", name);
+    if (ent == -1)
+    {
+        ent = FindEntByName("func_rot_button", name);
+    }
+    return ent;
+}
+
+public Action Timer_ResolveItems(Handle timer)
+{
+    ResolveItems();
+    return Plugin_Stop;
+}
+
+void ResolveItems()
+{
+    for (int i = 0; i < g_iItemCount; i++)
+    {
+        g_iItemOwner[i]   = 0;
+        g_iItemCarrier[i] = INVALID_ENT_REFERENCE;
+        g_iItemSprite[i]  = INVALID_ENT_REFERENCE;
+
+        int carrier = FindEntByName("prop_dynamic", g_sItemName[i]);
+        if (carrier == -1)
+        {
+            if (g_bItemTemplated[i])
+            {
+                LogMessage("[Redline ZE Items] '%s' is spawned by a point_template; templated items are not supported yet.", g_sItemName[i]);
+            }
+            continue;
+        }
+
+        g_iItemCarrier[i] = EntIndexToEntRef(carrier);
+        g_iItemSprite[i]  = SpawnItemOrb(carrier);
+    }
+}
+
+int SpawnItemOrb(int carrier)
+{
+    int sprite = CreateEntityByName("env_sprite");
+    if (sprite == -1)
+    {
+        return INVALID_ENT_REFERENCE;
+    }
+
+    float pos[VEC3_LEN];
+    GetEntPropVector(carrier, Prop_Data, "m_vecAbsOrigin", pos);
+
+    DispatchKeyValue(sprite, "model", "materials/sprites/glow01.vmt");
+    DispatchKeyValue(sprite, "rendermode", "9");
+    DispatchKeyValue(sprite, "renderamt", "230");
+    DispatchKeyValue(sprite, "rendercolor", "80 170 255");
+    DispatchKeyValue(sprite, "scale", "0.6");
+    DispatchKeyValue(sprite, "GlowProxySize", "16.0");
+    DispatchSpawn(sprite);
+    ActivateEntity(sprite);
+
+    pos[AXIS_Z] += 12.0;
+    TeleportEntity(sprite, pos, NULL_VECTOR, NULL_VECTOR);
+    SetVariantString("!activator");
+    AcceptEntityInput(sprite, "SetParent", carrier);
+    AcceptEntityInput(sprite, "ShowSprite");
+    return EntIndexToEntRef(sprite);
+}
+
+// ========================================================================
+// Pickup / drop / use
+// ========================================================================
+
+bool IsHumanSurvivor(int client)
+{
+    if (client < 1 || client > MaxClients || !IsClientInGame(client) || !IsPlayerAlive(client))
+    {
+        return false;
+    }
+    if (!LibraryExists("redline_ze"))
+    {
+        return true;
+    }
+    return RLZE_IsEnabled() && !RLZE_IsPlayerZombie(client);
+}
+
+int GetHeldItem(int client)
+{
+    int uid = GetClientUserId(client);
+    for (int i = 0; i < g_iItemCount; i++)
+    {
+        if (g_iItemOwner[i] == uid)
+        {
+            return i;
+        }
+    }
+    return -1;
+}
+
+int CountHeldItems(int client)
+{
+    int uid = GetClientUserId(client);
+    int count = 0;
+    for (int i = 0; i < g_iItemCount; i++)
+    {
+        if (g_iItemOwner[i] == uid)
+        {
+            count++;
+        }
+    }
+    return count;
+}
+
+int FindNearestFreeItem(int client)
+{
+    float eye[VEC3_LEN];
+    GetClientEyePosition(client, eye);
+
+    int best = -1;
+    float bestDist = g_cvRange.FloatValue;
+    for (int i = 0; i < g_iItemCount; i++)
+    {
+        if (g_iItemOwner[i] != 0)
+        {
+            continue;
+        }
+
+        int carrier = EntRefToEntIndex(g_iItemCarrier[i]);
+        if (carrier == INVALID_ENT_REFERENCE || !IsValidEntity(carrier))
+        {
+            continue;
+        }
+
+        float pos[VEC3_LEN];
+        GetEntPropVector(carrier, Prop_Data, "m_vecAbsOrigin", pos);
+        float dist = GetVectorDistance(eye, pos);
+        if (dist < bestDist)
+        {
+            bestDist = dist;
+            best = i;
+        }
+    }
+    return best;
+}
+
+void SetItemVisible(int idx, bool visible)
+{
+    int carrier = EntRefToEntIndex(g_iItemCarrier[idx]);
+    if (carrier != INVALID_ENT_REFERENCE && IsValidEntity(carrier))
+    {
+        AcceptEntityInput(carrier, visible ? "EnableDraw" : "DisableDraw");
+    }
+
+    int sprite = EntRefToEntIndex(g_iItemSprite[idx]);
+    if (sprite != INVALID_ENT_REFERENCE && IsValidEntity(sprite))
+    {
+        AcceptEntityInput(sprite, visible ? "ShowSprite" : "HideSprite");
+    }
+}
+
+void PickupItem(int idx, int client)
+{
+    int carrier = EntRefToEntIndex(g_iItemCarrier[idx]);
+    if (carrier == INVALID_ENT_REFERENCE || !IsValidEntity(carrier))
+    {
+        return;
+    }
+
+    g_iItemOwner[idx] = GetClientUserId(client);
+    GetClientAbsOrigin(client, g_vItemLastPos[idx]);
+
+    // Map-side pickup logic first (tags the holder, plays effects, announces...)
+    if (g_sItemRelay[idx][0] != '\0')
+    {
+        int relay = FindEntByName("logic_relay", g_sItemRelay[idx]);
+        if (relay != -1)
+        {
+            AcceptEntityInput(relay, "Trigger", client, client);
+        }
+    }
+
+    // Carry: everything the map parented to the item now follows the holder
+    float zero[VEC3_LEN];
+    SetVariantString("!activator");
+    AcceptEntityInput(carrier, "SetParent", client);
+    TeleportEntity(carrier, zero, zero, NULL_VECTOR);
+    SetItemVisible(idx, false);
+
+    char keyName[BUF_SMALL];
+    GetUseKeyName(keyName, sizeof(keyName));
+
+    PrintToChatAll("%s \x0766CCFF%N \x07EBEBEBpicked up \x07FFD700%s\x07EBEBEB!", RLZE_CHAT_TAG, client, g_sItemDisplay[idx]);
+    if (g_bItemAbility[idx])
+    {
+        PrintToChat(client, "%s \x07EBEBEBPress \x07FFD700%s\x07EBEBEB (or type \x07FFD700!item\x07EBEBEB) to use it, \x07FFD700!drop\x07EBEBEB to drop it.", RLZE_CHAT_TAG, keyName);
+    }
+    else
+    {
+        PrintToChat(client, "%s \x07EBEBEBType \x07FFD700!drop\x07EBEBEB to drop it.", RLZE_CHAT_TAG);
+    }
+    g_flNextHint[client] = 0.0;
+}
+
+void GetUseKeyName(char[] buffer, int maxlen)
+{
+    switch (g_cvUseKey.IntValue)
+    {
+        case USEKEY_E:      strcopy(buffer, maxlen, "E");
+        case USEKEY_MOUSE3: strcopy(buffer, maxlen, "Mouse3 (middle click)");
+        default:            strcopy(buffer, maxlen, "R");
+    }
+}
+
+void DropItem(int idx)
+{
+    int owner = GetClientOfUserId(g_iItemOwner[idx]);
+    float pos[VEC3_LEN];
+    if (owner > 0 && IsClientInGame(owner))
+    {
+        GetClientAbsOrigin(owner, pos);
+    }
+    else
+    {
+        pos = g_vItemLastPos[idx];
+    }
+
+    int carrier = EntRefToEntIndex(g_iItemCarrier[idx]);
+    if (carrier != INVALID_ENT_REFERENCE && IsValidEntity(carrier))
+    {
+        AcceptEntityInput(carrier, "ClearParent");
+        pos[AXIS_Z] += 16.0;
+        TeleportEntity(carrier, pos, NULL_VECTOR, NULL_VECTOR);
+    }
+
+    g_iItemOwner[idx] = 0;
+    SetItemVisible(idx, true);
+
+    if (owner > 0 && IsClientInGame(owner))
+    {
+        PrintToChatAll("%s \x0766CCFF%N \x07EBEBEBdropped \x07FFD700%s\x07EBEBEB.", RLZE_CHAT_TAG, owner, g_sItemDisplay[idx]);
+    }
+}
+
+void UseItem(int client)
+{
+    int idx = GetHeldItem(client);
+    if (idx == -1)
+    {
+        PrintToChat(client, "%s \x07EBEBEBYou are not holding a map item.", RLZE_CHAT_TAG);
+        return;
+    }
+
+    if (!g_bItemAbility[idx])
+    {
+        PrintToChat(client, "%s \x07FFD700%s \x07EBEBEBhas no active ability.", RLZE_CHAT_TAG, g_sItemDisplay[idx]);
+        return;
+    }
+
+    float now = GetGameTime();
+    if (now < g_flItemUseNext[idx])
+    {
+        return;
+    }
+    g_flItemUseNext[idx] = now + g_cvUseCooldown.FloatValue;
+
+    char names[BUF_TEXT];
+    strcopy(names, sizeof(names), g_sItemButtons[idx]);
+
+    char parts[8][BUF_MED];
+    int count = ExplodeString(names, ",", parts, sizeof(parts), sizeof(parts[]));
+    int pressed = 0;
+    for (int i = 0; i < count; i++)
+    {
+        TrimString(parts[i]);
+        if (parts[i][0] == '\0')
+        {
+            continue;
+        }
+
+        int button = FindButtonByName(parts[i]);
+        if (button != -1)
+        {
+            AcceptEntityInput(button, "Press", client, client);
+            pressed++;
+        }
+    }
+
+    if (pressed > 0)
+    {
+        PrintToChat(client, "%s Used %s.", RLZE_CHAT_TAG, g_sItemDisplay[idx]);
+    }
+    else if (pressed == 0)
+    {
+        PrintToChat(client, "%s \x07FF5050%s has no usable trigger on this map.", RLZE_CHAT_TAG, g_sItemDisplay[idx]);
+    }
+}
+
+// ========================================================================
+// Input: E key (MEDIC! voice) and commands
+// ========================================================================
+
+bool IsLookingAtOtherMapButton(int client)
+{
+    float eye[VEC3_LEN];
+    float ang[VEC3_LEN];
+    float fwd[VEC3_LEN];
+    float end[VEC3_LEN];
+    GetClientEyePosition(client, eye);
+    GetClientEyeAngles(client, ang);
+    GetAngleVectors(ang, fwd, NULL_VECTOR, NULL_VECTOR);
+    for (int axis = AXIS_X; axis <= AXIS_Z; axis++)
+    {
+        end[axis] = eye[axis] + (fwd[axis] * 108.0);
+    }
+
+    Handle tr = TR_TraceRayFilterEx(eye, end, MASK_SOLID, RayType_EndPoint, TraceFilter_NoPlayers, client);
+    int hit = TR_DidHit(tr) ? TR_GetEntityIndex(tr) : -1;
+    delete tr;
+
+    if (hit <= MaxClients)
+    {
+        return false;
+    }
+
+    char cls[BUF_MED];
+    GetEntityClassname(hit, cls, sizeof(cls));
+    if (!StrEqual(cls, "func_button") && !StrEqual(cls, "func_rot_button"))
+    {
+        return false;
+    }
+
+    // Our own item buttons are fine; any other button belongs to the map / mapbridge
+    char name[BUF_MED];
+    GetEntPropString(hit, Prop_Data, "m_iName", name, sizeof(name));
+    for (int i = 0; i < g_iItemCount; i++)
+    {
+        if (StrContains(g_sItemButtons[i], name, false) != -1 && name[0] != '\0')
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+public bool TraceFilter_NoPlayers(int entity, int contentsMask, any data)
+{
+    return entity > MaxClients;
+}
+
+public Action Command_VoiceMenu(int client, const char[] command, int argc)
+{
+    if (!g_cvEnabled.BoolValue || g_iItemCount == 0 || argc < 2 || !IsHumanSurvivor(client))
+    {
+        return Plugin_Continue;
+    }
+
+    char catStr[BUF_TINY];
+    char subStr[BUF_TINY];
+    GetCmdArg(1, catStr, sizeof(catStr));
+    GetCmdArg(2, subStr, sizeof(subStr));
+    if (StringToInt(catStr) != 0 || StringToInt(subStr) != 0)
+    {
+        return Plugin_Continue;
+    }
+
+    if (CountHeldItems(client) < ITEM_MAX_HELD)
+    {
+        int nearby = FindNearestFreeItem(client);
+        if (nearby != -1)
+        {
+            PickupItem(nearby, client);
+            return Plugin_Handled;
+        }
+    }
+
+    if (g_cvUseKey.IntValue == USEKEY_E && GetHeldItem(client) != -1 && !IsLookingAtOtherMapButton(client))
+    {
+        UseItem(client);
+        return Plugin_Handled;
+    }
+
+    return Plugin_Continue;
+}
+
+// Reload / Mouse3 use keys: consume the press so it does not also reload / do its normal action.
+public Action OnPlayerRunCmd(int client, int &buttons, int &impulse)
+{
+    int prev = g_iPrevButtons[client];
+    g_iPrevButtons[client] = buttons;
+
+    int useKey = g_cvUseKey.IntValue;
+    if (!g_cvEnabled.BoolValue || g_iItemCount == 0 || useKey == USEKEY_E || !IsClientInGame(client) || IsFakeClient(client))
+    {
+        return Plugin_Continue;
+    }
+
+    int mask = (useKey == USEKEY_MOUSE3) ? IN_ATTACK3 : IN_RELOAD;
+    if ((buttons & mask) == 0 || GetHeldItem(client) == -1)
+    {
+        return Plugin_Continue;
+    }
+
+    if ((prev & mask) == 0)
+    {
+        LogMessage("[Redline ZE Items] use key pressed by %N (item %d)", client, GetHeldItem(client));
+        UseItem(client);
+    }
+
+    buttons &= ~mask;
+    return Plugin_Changed;
+}
+
+public Action Command_UseItem(int client, int args)
+{
+    if (g_cvEnabled.BoolValue && IsHumanSurvivor(client))
+    {
+        UseItem(client);
+    }
+    return Plugin_Handled;
+}
+
+public Action Command_DropItem(int client, int args)
+{
+    if (!g_cvEnabled.BoolValue || client < 1 || !IsClientInGame(client))
+    {
+        return Plugin_Handled;
+    }
+
+    int idx = GetHeldItem(client);
+    if (idx == -1)
+    {
+        PrintToChat(client, "%s \x07EBEBEBYou are not holding a map item.", RLZE_CHAT_TAG);
+    }
+    else
+    {
+        DropItem(idx);
+    }
+    return Plugin_Handled;
+}
+
+// ========================================================================
+// Upkeep: round reset, deaths, infection, disconnects
+// ========================================================================
+
+public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
+{
+    for (int i = 0; i < g_iItemCount; i++)
+    {
+        g_iItemOwner[i] = 0;
+    }
+    CreateTimer(1.0, Timer_ResolveItems);
+}
+
+void DropItemsOf(int client)
+{
+    if (client < 1 || client > MaxClients)
+    {
+        return;
+    }
+
+    int uid = GetClientUserId(client);
+    for (int i = 0; i < g_iItemCount; i++)
+    {
+        if (g_iItemOwner[i] == uid)
+        {
+            DropItem(i);
+        }
+    }
+}
+
+public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast)
+{
+    DropItemsOf(GetClientOfUserId(event.GetInt("userid")));
+}
+
+public void RLZE_OnPlayerInfected(int victim, int attacker, bool alpha)
+{
+    DropItemsOf(victim);
+}
+
+public void OnClientDisconnect(int client)
+{
+    DropItemsOf(client);
+}
+
+public Action Timer_Maintain(Handle timer)
+{
+    if (g_iItemCount == 0)
+    {
+        return Plugin_Continue;
+    }
+
+    float now = GetGameTime();
+    for (int i = 0; i < g_iItemCount; i++)
+    {
+        if (g_iItemOwner[i] == 0)
+        {
+            continue;
+        }
+
+        int owner = GetClientOfUserId(g_iItemOwner[i]);
+        if (owner == 0 || !IsHumanSurvivor(owner))
+        {
+            DropItem(i);
+            continue;
+        }
+
+        GetClientAbsOrigin(owner, g_vItemLastPos[i]);
+
+        // Own HUD channel (left side) so it never fights the bottom-of-screen boss / breakable HP hints
+        if (now >= g_flNextHint[owner])
+        {
+            g_flNextHint[owner] = now + 1.0;
+            char keyName[BUF_SMALL];
+            GetUseKeyName(keyName, sizeof(keyName));
+            SetHudTextParams(0.015, 0.42, 1.3, 255, 220, 60, 255, 0, 0.0, 0.0, 0.0);
+            if (g_bItemAbility[i])
+            {
+                ShowSyncHudText(owner, g_hItemHud, "ITEM: %s\n[%s] use   !drop to drop", g_sItemDisplay[i], keyName);
+            }
+            else
+            {
+                ShowSyncHudText(owner, g_hItemHud, "ITEM: %s\n!drop to drop", g_sItemDisplay[i]);
+            }
+        }
+    }
+    return Plugin_Continue;
+}

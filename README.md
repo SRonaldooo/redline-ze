@@ -26,6 +26,8 @@ Redline ZE is split into four independent plugins communicating through a lightw
 
 ## ✨ What's New in `v1.3.2`
 
+* **Map items (`rlze_items`, new):** CS:S ZE items (e.g. the Materia in `ze_ffvii_mako_reactor`) are now translated by the porter instead of deleted. Each item weapon becomes a glowing carrier prop plus a pickup relay, and is listed in the map profile's `items` block. Survivors pick items up with **E**, use them with **R** (`sm_rlze_item_use_key`: 0=E, 1=Reload, 2=Mouse3) or `!item`, and drop them with `!drop` / `!dropitem` (items also drop on death, infection and disconnect). The plugin fires the map's own pickup logic and presses the item's attached button, so existing map I/O keeps working. Not supported yet: items spawned from a `point_template`, and gun-only items (no ability button) just carry the pickup logic. Per-map setup time is auto-detected from the map's barrier-release logic (e.g. 30s for Mako Reactor) and written to `sm_rlze_setup_time` in the map profile.
+
 * **Scout tuning (`rlze_combat`):** Only The Atomizer grants a mid-air jump (enforced by setting the replicated `tf_scout_air_dash_count` to `0`, so client prediction matches the server). Human Scouts run at `85%` of stock speed (`sm_rlze_scout_speed_scale`), and the upward self-push from **Force of Nature** shots fired while airborne is scaled to `55%` (`sm_rlze_fon_boost_scale`).
 * **Explosive bows (`rlze_combat`):** Human **Huntsman** and **Fortified Compound** arrows explode on impact, damaging Zombies in a radius (`sm_rlze_bow_explosion`, `_damage`, `_radius`).
 * **Sniper wall-climb is now Zombie-only (`rlze_combat`):** Zombie Snipers can melee-climb walls; Human Snipers can no longer.
@@ -114,6 +116,7 @@ cd C:\tf2server\tf\addons\sourcemod\scripting
 .\spcomp64.exe rlze_mapbridge.sp -o ..\plugins\rlze_mapbridge.smx -E
 .\spcomp64.exe rlze_combat.sp    -o ..\plugins\rlze_combat.smx    -E
 .\spcomp64.exe rlze_classes.sp   -o ..\plugins\rlze_classes.smx   -E
+.\spcomp64.exe rlze_items.sp     -o ..\plugins\rlze_items.smx     -E
 ```
 
 ---
@@ -162,6 +165,14 @@ Each module auto-generates its own `.cfg` file inside `tf/cfg/sourcemod/` on fir
 | `sm_rlze_bow_explosion_radius` | `170.0` | Explosion radius in Hammer units. |
 | `sm_rlze_airblast_cooldown` | `3.5` | Minimum seconds between Human Pyro airblasts. |
 | `sm_rlze_falldamage_scale` | `0.25` | Human fall-damage multiplier; Zombies take no fall damage. |
+
+### `redline_ze_items.cfg`
+| ConVar | Default | Description |
+|---|---:|---|
+| `sm_rlze_items` | `1` | Enable pickup / hold / use of ported CS:S map items. |
+| `sm_rlze_item_use_key` | `1` | Key that uses a held item: `0` = E (shared with map buttons), `1` = Reload (R), `2` = Mouse3. E always picks up. |
+| `sm_rlze_item_range` | `110.0` | Maximum distance to pick up an item with `E`. |
+| `sm_rlze_item_use_cooldown` | `0.8` | Minimum seconds between activations by one holder (maps add their own cooldowns). |
 
 ### `redline_ze_classes.cfg`
 | ConVar | Default | Description |
@@ -218,7 +229,8 @@ redline-ze/
 │   ├── rlze_core.sp                           # Infection, Alpha selection, life caps & round clock
 │   ├── rlze_mapbridge.sp                      # Map profiles, switches, boss HUD, flashlight & stage-win fallback
 │   ├── rlze_combat.sp                         # Knockback, Atomizer cap, CS:S ladders & infinite ammo
-│   └── rlze_classes.sp                        # Engi/Spy ZE kits, Zombie ESP & !vl Tactical Leader
+│   ├── rlze_classes.sp                        # Engi/Spy ZE kits, Zombie ESP & !vl Tactical Leader
+│   └── rlze_items.sp                          # Ported CS:S map items: pickup (E), use (E / !item), drop
 ├── build.sh                                   # Local Linux/WSL compilation helper
 ├── LICENSE                                    # GNU General Public License v3.0
 └── README.md

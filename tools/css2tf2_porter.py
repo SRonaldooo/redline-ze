@@ -286,10 +286,13 @@ class PortReport:
     stripped_entities: int = 0
     scale_triggers_created: int = 0
     materia_items: list[dict[str, str]] = field(default_factory=list)
+    items: list[dict] = field(default_factory=list)
     admin_buttons: list[str] = field(default_factory=list)
     boss_counters: list[str] = field(default_factory=list)
     boss_breakables: list[str] = field(default_factory=list)
     estimated_setup_time: int = 20
+    setup_source: str = "default"
+    setup_candidates: list[tuple[int, str]] = field(default_factory=list)
     packed_files: int = 0
     hdr_cubemap_aliases: int = 0
 
@@ -357,6 +360,55 @@ def convert_win_io_value(
     return sep.join([new_target, "RoundWin", "", delay_out, times]), winner
 
 
+SETUP_BARRIER_RE = re.compile(r"(door|gate|puerta|verja|barrier|barrera|barricade|wall|train|tren|fence|cage|bridge|shutter|grate)", re.I)
+SETUP_RELEASE_INPUTS = {"break", "open", "kill", "disable", "toggle", "unlock"}
+ITEM_CARRIER_MODEL = "models/items/ammopack_medium.mdl"
+ITEM_NAME_NOISE = {"wpn", "weapon", "item", "items", "gun", "pickup", "materia", "w"}
+
+
+def pretty_item_name(tname: str) -> str:
+    words = [w for w in re.split(r"[_\-\s]+", tname) if w]
+    kept = [w for w in words if w.lower() not in ITEM_NAME_NOISE] or words
+    return " ".join(w.capitalize() for w in kept)[:60] or tname
+
+
+def build_item_entities(ent: KVList, tname: str, buttons: list[str], templated: bool) -> tuple[KVList, KVList, dict]:
+    """Replaces a CS:S item weapon with a TF2 carrier prop + a pickup relay (see rlze_items.sp)."""
+    carrier: KVList = [
+        ("classname", "prop_dynamic"),
+        ("targetname", tname),
+        ("origin", get_kv(ent, "origin", "0 0 0")),
+        ("angles", get_kv(ent, "angles", "0 0 0")),
+        ("model", ITEM_CARRIER_MODEL),
+        ("solid", "0"),
+        ("DisableShadows", "1"),
+        ("spawnflags", "0"),
+    ]
+    if parent := get_kv(ent, "parentname"):
+        carrier.append(("parentname", parent))
+
+    relay_name = f"{tname}_rlze_pickup"
+    relay: KVList = [("classname", "logic_relay"), ("targetname", relay_name), ("spawnflags", "0")]
+    for k, v in ent:
+        if k.lower() == "onplayerpickup":
+            sep = "\x1b" if "\x1b" in v else ","
+            parts = v.split(sep)
+            if parts and parts[0].strip().lower() == "!self":
+                parts[0] = tname
+            relay.append(("OnTrigger", sep.join(parts)))
+
+    item = {
+        "name": tname,
+        "display": pretty_item_name(tname),
+        "type": "ability" if buttons else "gun",
+        "buttons": buttons,
+        "relay": relay_name,
+        "templated": templated,
+        "classname": get_kv(ent, "classname"),
+    }
+    return carrier, relay, item
+
+
 def rewrite_entities(
     entities: list[KVList],
     z_lift: float = 8.0,
@@ -385,6 +437,21 @@ def rewrite_entities(
             map_param_names.add(tname)
         elif cls == "game_round_end" and tname:
             round_end_names.add(tname)
+
+    # Map items: buttons parented to an item weapon are that item's "use" triggers. Give unnamed ones a name.
+    weapon_names = {get_kv(e, "targetname").lower() for e in entities
+                    if get_kv(e, "classname").lower().startswith("weapon_") and get_kv(e, "targetname")}
+    item_buttons: dict[str, list[str]] = {}
+    unnamed_btn = 0
+    for e in entities:
+        if get_kv(e, "classname").lower() in ("func_button", "func_rot_button"):
+            par = get_kv(e, "parentname").lower()
+            if par and par in weapon_names:
+                if not get_kv(e, "targetname"):
+                    unnamed_btn += 1
+                    set_kv(e, "targetname", f"rlze_ibtn_{unnamed_btn}")
+                item_buttons.setdefault(par, []).append(get_kv(e, "targetname"))
+    unnamed_items = 0
 
     repurposed_buyzone = False
     needed_win_ents: set[str] = set()
@@ -457,6 +524,17 @@ def rewrite_entities(
                     "children": ",".join(children) or "none",
                     "templated": str(is_templated),
                 })
+                # Translate into a TF2 map item (carrier prop + pickup relay) instead of deleting it
+                if cls.startswith("weapon_") and get_kv(ent, "origin") and (tname or has_io):
+                    if not tname:
+                        unnamed_items += 1
+                        tname = f"rlze_item_{unnamed_items}"
+                    btns = item_buttons.get(tname.lower(), [])
+                    carrier, relay, item = build_item_entities(ent, tname, btns, is_templated)
+                    out.append(carrier)
+                    out.append(relay)
+                    report.items.append(item)
+                    report.admin_buttons.extend(btns)  # keep mapbridge from glowing/pressing item buttons
             report.stripped_entities += 1
             continue
 
@@ -493,18 +571,28 @@ def rewrite_entities(
 
         if cls == "logic_auto":
             for k, v in ent:
-                if k.lower().startswith("onmapspawn") and re.search(r"(afk|spawn|tele|zombie)", v, re.I):
-                    parts = re.split(r"[,\x1b]", v)
-                    if len(parts) >= 4:
-                        _, _, _, delay_str, *_ = parts
-                        try:
-                            delay = int(float(delay_str))
-                            if 10 <= delay <= 45:
-                                report.estimated_setup_time = min(report.estimated_setup_time, delay)
-                        except ValueError:
-                            pass
+                if not k.lower().startswith(("onmapspawn", "onnewgame")):
+                    continue
+                parts = re.split(r"[,\x1b]", v)
+                if len(parts) < 4:
+                    continue
+                target, inp, _param, delay_str = parts[0], parts[1], parts[2], parts[3]
+                try:
+                    delay = float(delay_str)
+                except ValueError:
+                    continue
+                # Zombie release / spawn teleport timers
+                if re.search(r"(afk|spawn|tele|zombie)", v, re.I) and 10 <= delay <= 45:
+                    report.setup_candidates.append((int(delay), f"{target} {inp}"))
+                # Round-start barriers (train gates, doors, walls) that hold the zombies back
+                if SETUP_BARRIER_RE.search(target) and inp.strip().lower() in SETUP_RELEASE_INPUTS and 10 <= delay <= 60:
+                    report.setup_candidates.append((int(delay), f"{target} {inp}"))
 
         out.append(ent)
+
+    # Setup time = when the last round-start barrier/zombie release fires (default 20s if none found)
+    if report.setup_candidates:
+        report.estimated_setup_time, report.setup_source = max(report.setup_candidates)
 
     # Inject global point-entity player scaler (works even with 0 func_buyzones & after teleports)
     if player_scale:
@@ -767,7 +855,27 @@ def generate_map_profile(map_name: str, report: PortReport, player_scale: float 
             size += len(n) + 1
         return f'    "{title}"    "{",".join(out)}"'
 
-    tier = "Tier 2 (Needs rlze_items.sp for Materia)" if report.materia_items else "Tier 1 (Ready for Redline ZE v1.2.0)"
+    tier = "Tier 2 (Map Items - needs rlze_items.smx)" if report.materia_items else "Tier 1 (Ready for Redline ZE v1.2.0)"
+
+    def items_block() -> str:
+        if not report.items:
+            return ""
+        lines = ['    "items"', "    {"]
+        for it in report.items:
+            btn_csv = ",".join(it["buttons"])
+            lines += [
+                f'        "{it["name"]}"',
+                "        {",
+                f'            "display"       "{it["display"]}"',
+                f'            "type"          "{it["type"]}"',
+                f'            "buttons"       "{btn_csv}"',
+                f'            "pickup_relay"  "{it["relay"]}"',
+                f'            "templated"     "{1 if it["templated"] else 0}"',
+                "        }",
+            ]
+        lines += ["    }", ""]
+        return "\n".join(lines) + "\n"
+
     scale_line = f'        "sm_rlze_player_scale"  "{player_scale:g}"\n' if player_scale else ""
     return (
         f"// Auto-generated by css2tf2_porter.py for {map_name}\n"
@@ -778,6 +886,7 @@ def generate_map_profile(map_name: str, report: PortReport, player_scale: float 
         f'{csv_line("ignore_buttons", report.admin_buttons)}\n'
         f'{csv_line("boss_counters", report.boss_counters)}\n'
         f'{csv_line("boss_breakables", report.boss_breakables)}\n\n'
+        f'{items_block()}'
         f'    "convars"\n'
         f"    {{\n"
         f"{scale_line}"
@@ -835,6 +944,13 @@ def main() -> None:
     print(f"    Stripped CS:S Ents    : {report.stripped_entities}")
     print(f"    Packed CS:S Assets    : {report.packed_files} (+{report.hdr_cubemap_aliases} HDR cubemap aliases)")
     print(f"    Redline MapProfile    : {cfg_path}")
+
+    print(f"    Setup Time Estimate   : {report.estimated_setup_time}s (from: {report.setup_source})")
+
+    if report.items:
+        n_ab =sum(1 for i in report.items if i["type"] == "ability")
+        n_tpl = sum(1 for i in report.items if i["templated"])
+        print(f"    Map Items Translated  : {len(report.items)} ({n_ab} ability, {len(report.items) - n_ab} gun-only, {n_tpl} templated/unsupported)")
 
     if report.materia_items:
         print("\n[!] Special Weapon / Materia Entities Detected:")
