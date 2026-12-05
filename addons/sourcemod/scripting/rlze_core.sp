@@ -205,6 +205,7 @@ public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
                 SwitchTeamAlive(i, TFTeam_Blue);
             }
 
+            SetEntProp(i, Prop_Send, "m_CollisionGroup", COLLISION_GROUP_PLAYER);
             if (!IsPlayerAlive(i))
             {
                 TF2_RespawnPlayer(i);
@@ -282,7 +283,7 @@ void TriggerFirstInfection()
 
     if (totalCount < 2)
     {
-        PrintToChatAll("%s Solo test mode (need 2+ players for auto-infect). Use \\x07FFD700!rlze_infect @me \\x07EBEBEBto test Zombie side!", RLZE_CHAT_TAG);
+        PrintToChatAll("%s Solo test mode (need 2+ players for auto-infect). Use \x07FFD700!rlze_infect @me \x07EBEBEBto test Zombie side!", RLZE_CHAT_TAG);
         g_bFirstInfectionDone = true;
         InfectNonSurvivorsAtOutbreak();
         return;
@@ -334,7 +335,7 @@ void TriggerFirstInfection()
 
     g_bFirstInfectionDone = true;
     InfectNonSurvivorsAtOutbreak();
-    PrintToChatAll("%s \\x07FF4040%d Alpha Zombie%s \\x07EBEBEBcrossed the Redline! Hold the line and escape!", RLZE_CHAT_TAG, infectedSoFar, (infectedSoFar == 1) ? "" : "s");
+    PrintToChatAll("%s \x07FF4040%d Alpha Zombie%s \x07EBEBEBcrossed the Redline! Hold the line and escape!", RLZE_CHAT_TAG, infectedSoFar, (infectedSoFar == 1) ? "" : "s");
 
     Call_StartForward(g_fwdFirstInfection);
     Call_Finish();
@@ -409,6 +410,7 @@ void InfectPlayer(int victim, int attacker = 0, bool alpha = false, int humanSna
         TeleportEntity(victim, savedPos, savedAng, NULL_VECTOR);
     }
 
+    SetEntProp(victim, Prop_Send, "m_CollisionGroup", COLLISION_GROUP_PLAYER);
     RequestFrame(Frame_ApplyZombieLoadout, GetClientUserId(victim));
     RequestFrame(Frame_ApplyPlayerScale, GetClientUserId(victim));
 
@@ -444,6 +446,8 @@ public void Frame_ApplyZombieLoadout(int userid)
     {
         return;
     }
+
+    SetEntProp(client, Prop_Send, "m_CollisionGroup", COLLISION_GROUP_PLAYER);
 
     TF2_RemoveWeaponSlot(client, TFWeaponSlot_Primary);
     TF2_RemoveWeaponSlot(client, TFWeaponSlot_Secondary);
@@ -701,6 +705,8 @@ public void Frame_HandlePlayerSpawn(int userid)
         return;
     }
 
+    SetEntProp(client, Prop_Send, "m_CollisionGroup", COLLISION_GROUP_PLAYER);
+
     if (!g_bRoundActive)
     {
         ApplyPlayerScale(client);
@@ -833,7 +839,7 @@ public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast
         g_iZombieMaxHP[victim] = g_cvZombieHP.IntValue;
         ChangeClientTeam(victim, view_as<int>(TFTeam_Red));
         FireInfectedForward(victim, 0, false);
-        PrintToChat(victim, "%s You fell and joined the \\x07FF4040Redline Horde\\x07EBEBEB!", RLZE_CHAT_TAG);
+        PrintToChat(victim, "%s You fell and joined the \x07FF4040Redline Horde\x07EBEBEB!", RLZE_CHAT_TAG);
     }
     else
     {
@@ -843,7 +849,7 @@ public void Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast
         {
             g_bOutOfLives[victim] = true;
             RequestFrame(Frame_MoveEliminatedZombieToSpec, userid);
-            PrintToChat(victim, "%s \\x07FF4040Out of Zombie lives (%d/%d)! \\x07EBEBEBYou will return next round.", RLZE_CHAT_TAG, g_iLivesUsed[victim], maxLives);
+            PrintToChat(victim, "%s \x07FF4040Out of Zombie lives (%d/%d)! \x07EBEBEBYou will return next round.", RLZE_CHAT_TAG, g_iLivesUsed[victim], maxLives);
         }
     }
 
