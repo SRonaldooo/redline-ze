@@ -51,7 +51,7 @@ The 15-player playtest overhaul focuses on more consistent infection, stronger S
 * **Movement & Class Counterplay (`rlze_combat`):** Ladder speed defaults to `310 HU/s`, with `190 HU/s` left/right ladder strafe. Snipers could wall-climb by melee-swinging toward a surface within `75 HU` (Zombie-only since v1.3.2). Human Pyro airblasts have a configurable `3.5s` cooldown, and Human fall damage is reduced to `25%` while Zombies take none.
 * **Class Item & Teleporter Rules (`rlze_classes`):** Rocket Jumper, Sticky Jumper and Thermal Thruster are removed on spawn/inventory application. Cloak and Dagger is prevented from cloaking; Human and Zombie Spy cloak meter drains an additional `12%` per second. With `sm_rlze_personal_teleporters 1`, only the living Human Engineer who built a teleporter can use it.
 * **Tactical Leader Cooldown (`rlze_classes`):** Beacon and voice-command callouts are limited by an `8s` per-Leader cooldown.
-* **Chat/Voice Noise Reduction (`rlze_mapbridge`):** `sm_rlze_block_voice_subtitles 1` blocks TF2 voice subtitle messages while preserving voice audio. `sm_rlze_hide_chat_triggers 1` hides public `!` and `/` command trigger messages while allowing the commands to execute.
+* **Chat/Voice Noise Reduction (`rlze_mapbridge`):** `sm_rlze_block_voice_subtitles 1` blocks TF2 voice subtitle messages while preserving voice audio. `sm_rlze_hide_chat_triggers 1` hides silent `/` command messages (`!commands` stay visible) while allowing the commands to execute.
 
 ## ✨ What's New in `v1.2.0`
 
