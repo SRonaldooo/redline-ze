@@ -858,7 +858,7 @@ public Action Timer_RespawnDuringSetup(Handle timer, int userid)
         return Plugin_Stop;
     }
 
-    if (g_bFirstInfectionDone || !g_bWasHumanAtOutbreak[client])
+    if (g_bFirstInfectionDone)
     {
         if (!g_bIsZombie[client])
         {
