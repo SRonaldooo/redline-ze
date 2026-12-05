@@ -33,6 +33,16 @@ ConVar g_cvWorldWipeWin;
 ConVar g_cvZombieHeavyFood;
 ConVar g_cvBlockZombieSuicide;
 ConVar g_cvAlphaReplace;
+ConVar g_cvLastHuman;
+ConVar g_cvLastHumanHP;
+ConVar g_cvLastHumanUber;
+ConVar g_cvInfectStun;
+ConVar g_cvAlphaSpawnStun;
+ConVar g_cvStripSpawnRooms;
+
+bool g_bLastHumanDone;
+
+#define SND_LAST_HUMAN "vo/announcer_am_lastmanalive01.mp3"
 
 GlobalForward g_fwdFirstInfection;
 GlobalForward g_fwdPlayerInfected;
@@ -106,6 +116,13 @@ public void OnPluginStart()
     g_cvBlockZombieSuicide = CreateConVar("sm_rlze_block_zombie_suicide", "1", "After the outbreak, block kill / explode / spectate for Zombies (0 = off, 1 = Alpha Zombies only, 2 = all Zombies).", _, true, 0.0, true, 2.0);
     g_cvAlphaReplace      = CreateConVar("sm_rlze_alpha_replace", "1", "If the last Zombie leaves (disconnect / spectate) a random Survivor becomes a new Alpha instead of handing the Survivors the round.", _, true, 0.0, true, 1.0);
 
+    g_cvLastHuman         = CreateConVar("sm_rlze_lasthuman", "1", "Buff the last Survivor standing (bonus HP, mini-crits, short uber).", _, true, 0.0, true, 1.0);
+    g_cvLastHumanHP       = CreateConVar("sm_rlze_lasthuman_hp", "585", "Bonus (overheal) HP given to the last Survivor.", _, true, 0.0, true, 5000.0);
+    g_cvLastHumanUber     = CreateConVar("sm_rlze_lasthuman_uber", "2.0", "Seconds of uber given to the last Survivor (0 = none).", _, true, 0.0, true, 10.0);
+    g_cvInfectStun        = CreateConVar("sm_rlze_infect_stun", "3.0", "Seconds a Survivor infected in place is stunned (can't move or attack) after turning (0 = off).", _, true, 0.0, true, 10.0);
+    g_cvAlphaSpawnStun    = CreateConVar("sm_rlze_alpha_spawn_stun", "3.0", "Seconds Alpha Zombies are stunned and ubered after spawning, giving Survivors a head start (0 = off).", _, true, 0.0, true, 20.0);
+    g_cvStripSpawnRooms   = CreateConVar("sm_rlze_strip_spawnrooms", "1", "At the outbreak, remove BLU respawn rooms / visualizers and disable every resupply cabinet so Survivors can't hide or refill.", _, true, 0.0, true, 1.0);
+
     AutoExecConfig(true, "redline_ze_core");
     UpdateMapEligibility();
 
@@ -144,6 +161,7 @@ public void OnMapStart()
     g_iHookedTimerRef = INVALID_ENT_REFERENCE;
 
     PrecacheSound("vo/nemesis.mp3", true);
+    PrecacheSound(SND_LAST_HUMAN, true);
 }
 
 public void OnConfigsExecuted()
@@ -288,6 +306,7 @@ public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
 
     g_bRoundActive = true;
     g_bFirstInfectionDone = false;
+    g_bLastHumanDone = false;
     g_iSetupCountdown = g_cvSetupTime.IntValue;
 
     for (int i = 1; i <= MaxClients; i++)
@@ -315,6 +334,7 @@ public void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
             }
             else
             {
+                TF2_RemoveCondition(i, TFCond_Buffed); // last-human buff from the previous round
                 ResetHumanVitals(i);
                 RequestFrame(Frame_ApplyPlayerScale, GetClientUserId(i));
             }
@@ -439,6 +459,7 @@ void TriggerFirstInfection()
 
     g_bFirstInfectionDone = true;
     InfectNonSurvivorsAtOutbreak();
+    StripSurvivorSpawnRooms();
     PrintToChatAll("%s \x07FF4040%d Alpha Zombie%s \x07EBEBEBcrossed the Redline! Hold the line and escape!", RLZE_CHAT_TAG, infectedSoFar, (infectedSoFar == 1) ? "" : "s");
 
     Call_StartForward(g_fwdFirstInfection);
@@ -532,6 +553,27 @@ void InfectPlayer(int victim, int attacker = 0, bool alpha = false, int humanSna
     EmitSoundToAll("vo/nemesis.mp3", victim, SNDCHAN_VOICE, SNDLEVEL_SCREAMING);
     SendInfectionFade(victim);
 
+    // Alphas get a stunned + ubered head start at spawn; in-place infections get a short stun so
+    // a fresh Zombie can't chain-infect the Survivors standing next to it.
+    TF2_RemoveCondition(victim, TFCond_Buffed);
+    float stun = 0.0;
+    if (alpha)
+    {
+        stun = g_cvAlphaSpawnStun.FloatValue;
+    }
+    else if (attacker > 0)
+    {
+        stun = g_cvInfectStun.FloatValue;
+    }
+    if (stun > 0.0)
+    {
+        DataPack pack = new DataPack();
+        pack.WriteCell(GetClientUserId(victim));
+        pack.WriteFloat(stun);
+        pack.WriteCell(alpha);
+        RequestFrame(Frame_ApplyTurnStun, pack);
+    }
+
     if (attacker >= 1 && attacker <= MaxClients && IsClientInGame(attacker))
     {
         PrintToChatAll("%s \x07FF4040%N \x07EBEBEBinfected \x0766CCFF%N\x07EBEBEB!", RLZE_CHAT_TAG, attacker, victim);
@@ -543,6 +585,99 @@ void InfectPlayer(int victim, int attacker = 0, bool alpha = false, int humanSna
     {
         RequestFrame(Frame_CheckWinConditions);
     }
+}
+
+public void Frame_ApplyTurnStun(DataPack pack)
+{
+    pack.Reset();
+    int client = GetClientOfUserId(pack.ReadCell());
+    float stun = pack.ReadFloat();
+    bool alpha = view_as<bool>(pack.ReadCell());
+    delete pack;
+
+    if (client <= 0 || !IsClientInGame(client) || !IsPlayerAlive(client) || !g_bIsZombie[client])
+    {
+        return;
+    }
+
+    TF2_StunPlayer(client, stun, 1.0, TF_STUNFLAGS_NORMALBONK);
+    if (alpha)
+    {
+        TF2_AddCondition(client, TFCond_UberchargedCanteen, stun);
+    }
+}
+
+// Survivors can't hide behind a BLU spawn-room wall or refill at resupply once the outbreak starts.
+// Removed entities come back on the next round's map reset.
+void StripSurvivorSpawnRooms()
+{
+    if (!g_cvStripSpawnRooms.BoolValue)
+    {
+        return;
+    }
+
+    int ent = -1;
+    while ((ent = FindEntityByClassname(ent, "func_respawnroom")) != -1)
+    {
+        if (GetEntProp(ent, Prop_Send, "m_iTeamNum") == view_as<int>(TFTeam_Blue))
+        {
+            RemoveEntity(ent);
+        }
+    }
+
+    ent = -1;
+    while ((ent = FindEntityByClassname(ent, "func_respawnroomvisualizer")) != -1)
+    {
+        if (GetEntProp(ent, Prop_Send, "m_iTeamNum") == view_as<int>(TFTeam_Blue))
+        {
+            RemoveEntity(ent);
+        }
+    }
+
+    ent = -1;
+    while ((ent = FindEntityByClassname(ent, "func_regenerate")) != -1)
+    {
+        AcceptEntityInput(ent, "Disable");
+    }
+}
+
+void TryLastHumanBuff(int aliveHumans, int activeZombies)
+{
+    if (g_bLastHumanDone || aliveHumans != 1 || activeZombies == 0 || !g_cvLastHuman.BoolValue)
+    {
+        return;
+    }
+
+    int last = 0;
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && IsPlayerAlive(i) && TF2_GetClientTeam(i) == TFTeam_Blue && !g_bIsZombie[i])
+        {
+            last = i;
+            break;
+        }
+    }
+    if (last == 0)
+    {
+        return;
+    }
+
+    g_bLastHumanDone = true;
+
+    int bonus = g_cvLastHumanHP.IntValue;
+    if (bonus > 0)
+    {
+        SetEntityHealth(last, GetClientHealth(last) + bonus);
+    }
+    TF2_AddCondition(last, TFCond_Buffed, TFCondDuration_Infinite);
+    float uber = g_cvLastHumanUber.FloatValue;
+    if (uber > 0.0)
+    {
+        TF2_AddCondition(last, TFCond_UberchargedCanteen, uber);
+    }
+
+    EmitSoundToAll(SND_LAST_HUMAN);
+    PrintToChatAll("%s \x0766CCFF%N \x07EBEBEBis the \x07FFD700last Survivor\x07EBEBEB! +%d HP and mini-crits. Make it count!", RLZE_CHAT_TAG, last, bonus);
 }
 
 void FireInfectedForward(int victim, int attacker, bool alpha)
@@ -1274,6 +1409,10 @@ public void Frame_CheckWinConditions()
     {
         PrintToChatAll("%s \x0766CCFFThe Zombie Horde was eliminated! Survivors win!", RLZE_CHAT_TAG);
         ForceTeamWin(TFTeam_Blue);
+    }
+    else
+    {
+        TryLastHumanBuff(aliveHumans, activeZombies);
     }
 }
 

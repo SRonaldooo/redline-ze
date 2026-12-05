@@ -155,6 +155,12 @@ Each module auto-generates its own `.cfg` file inside `tf/cfg/sourcemod/` on fir
 | `sm_rlze_world_wipe_win` | `1` | Survivors win if a map hazard (e.g. a finale nuke) wipes every Zombie at once. |
 | `sm_rlze_zombie_heavy_food` | `1` | Zombie Heavies keep their lunchbox secondary (Sandvich, Dalokohs, Steak...). |
 | `sm_rlze_block_zombie_suicide` | `1` | After the outbreak, block `kill` / `explode` / spectator for Zombies (`0` = off, `1` = Alpha Zombies only, `2` = all Zombies). |
+| `sm_rlze_lasthuman` | `1` | Buff the last Survivor standing: bonus HP, mini-crits and a short uber (once per round). |
+| `sm_rlze_lasthuman_hp` | `585` | Bonus (overheal) HP for the last Survivor. |
+| `sm_rlze_lasthuman_uber` | `2.0` | Seconds of uber for the last Survivor (`0` = none). |
+| `sm_rlze_infect_stun` | `3.0` | Seconds a Survivor infected in place can't move or attack after turning (`0` = off). |
+| `sm_rlze_alpha_spawn_stun` | `3.0` | Seconds Alpha Zombies are stunned and ubered after spawning (`0` = off). |
+| `sm_rlze_strip_spawnrooms` | `1` | At the outbreak, remove BLU respawn rooms / visualizers and disable all resupply cabinets. |
 | `sm_rlze_alpha_replace` | `1` | If the last Zombie disconnects or goes to spectator, a random living Survivor becomes a new Alpha (needs 2+ Survivors) instead of the Survivors winning. |
 
 ### `redline_ze_mapbridge.cfg`
