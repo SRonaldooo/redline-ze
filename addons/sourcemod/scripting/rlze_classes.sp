@@ -227,7 +227,7 @@ public void Frame_EnforceWeaponRules(int userid)
 
     for (int slot = 0; slot <= 7; slot++)
     {
-        int weapon = GetPlayerWeaponSlot(client, view_as<TFWeaponSlot>(slot));
+        int weapon = GetPlayerWeaponSlot(client, slot);
         if (weapon <= MaxClients || !IsValidEntity(weapon)
             || !HasEntProp(weapon, Prop_Send, "m_iItemDefinitionIndex"))
         {
@@ -248,7 +248,7 @@ public void Frame_EnforceWeaponRules(int userid)
 
     if (removedActive)
     {
-        TFWeaponSlot preferredSlots[4] = { TFWeaponSlot_Melee, TFWeaponSlot_Secondary, TFWeaponSlot_Primary, TFWeaponSlot_PDA };
+        int preferredSlots[4] = { TFWeaponSlot_Melee, TFWeaponSlot_Secondary, TFWeaponSlot_Primary, TFWeaponSlot_PDA };
         for (int i = 0; i < sizeof(preferredSlots); i++)
         {
             int candidate = GetPlayerWeaponSlot(client, preferredSlots[i]);
