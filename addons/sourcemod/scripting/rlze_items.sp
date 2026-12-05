@@ -66,7 +66,7 @@ public void OnPluginStart()
     g_cvRange       = CreateConVar("sm_rlze_item_range", "110.0", "Maximum distance to pick up a map item with E.", _, true, 40.0, true, 300.0);
     g_cvUseCooldown = CreateConVar("sm_rlze_item_use_cooldown", "0.8", "Minimum seconds between item activations by one holder (the map adds its own cooldowns).", _, true, 0.1, true, 10.0);
 
-    g_cvUseKey      = CreateConVar("sm_rlze_item_use_key", "1", "Key that uses a held item: 0 = E (shares the map-button key, can misfire), 1 = Reload (R), 2 = Mouse3 (middle click). E always picks items up.", _, true, 0.0, true, 2.0);
+    g_cvUseKey      = CreateConVar("sm_rlze_item_use_key", "2", "Key that uses a held item: 0 = E (shares the map-button key, can misfire), 1 = Reload (R, can waste items when reloading), 2 = Mouse3 (middle click). E always picks items up.", _, true, 0.0, true, 2.0);
 
     AutoExecConfig(true, "redline_ze_items");
 
@@ -211,6 +211,12 @@ void ResolveItems()
 {
     for (int i = 0; i < g_iItemCount; i++)
     {
+        int oldSprite = EntRefToEntIndex(g_iItemSprite[i]);
+        if (oldSprite != INVALID_ENT_REFERENCE && oldSprite > MaxClients && IsValidEntity(oldSprite))
+        {
+            AcceptEntityInput(oldSprite, "Kill");
+        }
+
         g_iItemOwner[i]   = 0;
         g_iItemCarrier[i] = INVALID_ENT_REFERENCE;
         g_iItemSprite[i]  = INVALID_ENT_REFERENCE;

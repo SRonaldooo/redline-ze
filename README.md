@@ -13,12 +13,13 @@ Built natively for **MetaMod:Source 1.12+** and **SourceMod 1.12+ (`spcomp64`)**
 
 ## 📦 Modular Plugin Architecture
 
-Redline ZE is split into four independent plugins communicating through a lightweight optional-native API (`addons/sourcemod/scripting/include/redline_ze.inc`), allowing load-order independence and clean hot-reloading:
+Redline ZE is split into five independent plugins communicating through a lightweight optional-native API (`addons/sourcemod/scripting/include/redline_ze.inc`), allowing load-order independence and clean hot-reloading:
 
 | Plugin | File | Core Responsibilities |
 |---|---|---|
 | **Core Engine** | `rlze_core.smx` | Manages setup respawns and strict Outbreak team assignment, applies uniform player scale, prevents Human HP carryover, uses lethal-threshold melee infection, preserves Demoknight shields and Spy invis watches, and manages the round clock. |
 | **Map Bridge** | `rlze_mapbridge.smx` | Loads per-map profiles, handles **E / +use switches**, glows and boss HUD, provides owner-only flashlights and stage auto-win, and suppresses **VoiceSubtitle** and public `!command` / `/command` chat text without disabling the commands or voice audio. |
+| **Map Items** | `rlze_items.smx` | Pickup / use / drop of ported CS:S map items (carrier prop + pickup relay, middle-click or `!item` to use, `!drop` to drop), glowing orbs and a left-side item HUD. |
 | **Combat & Physics** | `rlze_combat.smx` | Adds stronger knockback and oncoming-momentum arrest, syringe pin-stalls, faster ladder climbing/strafe, Sniper melee wall-climb, Human Pyro airblast cooldown, fall-damage reduction, Atomizer limits, and infinite ammo. |
 | **Class Kits & Leader** | `rlze_classes.smx` | Adds Jumper/Jetpack bans, faster Spy cloak drain and Cloak-and-Dagger blocking, builder-only Human Engineer teleporters, existing Engineer/Spy kits, Zombie ESP, and an **8-second Tactical Leader beacon cooldown**. |
 
@@ -26,7 +27,7 @@ Redline ZE is split into four independent plugins communicating through a lightw
 
 ## ✨ What's New in `v1.3.2`
 
-* **Map items (`rlze_items`, new):** CS:S ZE items (e.g. the Materia in `ze_ffvii_mako_reactor`) are now translated by the porter instead of deleted. Each item weapon becomes a glowing carrier prop plus a pickup relay, and is listed in the map profile's `items` block. Survivors pick items up with **E**, use them with **R** (`sm_rlze_item_use_key`: 0=E, 1=Reload, 2=Mouse3) or `!item`, and drop them with `!drop` / `!dropitem` (items also drop on death, infection and disconnect). The plugin fires the map's own pickup logic and presses the item's attached button, so existing map I/O keeps working. Not supported yet: items spawned from a `point_template`, and gun-only items (no ability button) just carry the pickup logic. Per-map setup time is auto-detected from the map's barrier-release logic (e.g. 30s for Mako Reactor) and written to `sm_rlze_setup_time` in the map profile.
+* **Map items (`rlze_items`, new):** CS:S ZE items (e.g. the Materia in `ze_ffvii_mako_reactor`) are now translated by the porter instead of deleted. Each item weapon becomes a glowing carrier prop plus a pickup relay, and is listed in the map profile's `items` block. Survivors pick items up with **E**, use them with **middle click** (`sm_rlze_item_use_key`: 0=E, 1=Reload, 2=Mouse3) or `!item`, and drop them with `!drop` / `!dropitem` (items also drop on death, infection and disconnect). The plugin fires the map's own pickup logic and presses the item's attached button, so existing map I/O keeps working. Not supported yet: items spawned from a `point_template`, and gun-only items (no ability button) just carry the pickup logic. Per-map setup time is auto-detected from the map's barrier-release logic (e.g. 30s for Mako Reactor) and written to `sm_rlze_setup_time` in the map profile.
 
 * **Scout tuning (`rlze_combat`):** Only The Atomizer grants a mid-air jump (enforced by setting the replicated `tf_scout_air_dash_count` to `0`, so client prediction matches the server). Human Scouts run at `85%` of stock speed (`sm_rlze_scout_speed_scale`), and the upward self-push from **Force of Nature** shots fired while airborne is scaled to `55%` (`sm_rlze_fon_boost_scale`).
 * **Explosive bows (`rlze_combat`):** Human **Huntsman** and **Fortified Compound** arrows explode on impact, damaging Zombies in a radius (`sm_rlze_bow_explosion`, `_damage`, `_radius`).
@@ -96,7 +97,7 @@ Includes the v1.1.3 flashlight and stage-win features, plus the new data-driven 
 1. Ensure your 64-bit TF2 dedicated server (`srcds_win64` / `srcds_linux64`) has **[MetaMod:Source 1.12+](https://www.sourcemm.net/downloads.php?branch=master)** and **[SourceMod 1.12+](https://www.sourcemod.net/downloads.php?branch=master)** installed.
 2. Download **`redline-ze-plugins.zip`** from the latest [**GitHub Release**](https://github.com/SRonaldooo/redline-ze/releases) (or the latest green **Actions** workflow artifact).
 3. Extract the archive directly into your server's `tf/` directory so `.smx` files land in `tf/addons/sourcemod/plugins/` and map profiles land in `tf/addons/sourcemod/configs/redline_ze/maps/`.
-4. Launch or restart your server on any `ze_*` map (e.g., `ze_metro_world_v1_2_tf2`), and verify all four modules are active:
+4. Launch or restart your server on any `ze_*` map (e.g., `ze_metro_world_v1_2_tf2`), and verify all five modules are active:
    ```text
    sm plugins list
    ```
@@ -170,7 +171,7 @@ Each module auto-generates its own `.cfg` file inside `tf/cfg/sourcemod/` on fir
 | ConVar | Default | Description |
 |---|---:|---|
 | `sm_rlze_items` | `1` | Enable pickup / hold / use of ported CS:S map items. |
-| `sm_rlze_item_use_key` | `1` | Key that uses a held item: `0` = E (shared with map buttons), `1` = Reload (R), `2` = Mouse3. E always picks up. |
+| `sm_rlze_item_use_key` | `2` | Key that uses a held item: `0` = E (shared with map buttons), `1` = Reload (R, may waste items when reloading), `2` = Mouse3 (middle click). E always picks up. |
 | `sm_rlze_item_range` | `110.0` | Maximum distance to pick up an item with `E`. |
 | `sm_rlze_item_use_cooldown` | `0.8` | Minimum seconds between activations by one holder (maps add their own cooldowns). |
 

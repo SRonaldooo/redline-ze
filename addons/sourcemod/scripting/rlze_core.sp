@@ -289,6 +289,7 @@ void TriggerFirstInfection()
         return;
     }
 
+    int humanTotal = totalCount;
     int targetZombies = RoundToCeil(float(totalCount) * g_cvInfectRatio.FloatValue);
     if (targetZombies < 1)
     {
@@ -313,7 +314,7 @@ void TriggerFirstInfection()
         freshCandidates[pickIdx] = freshCandidates[--freshCount];
 
         g_bWasAlphaLastRound[chosen] = true;
-        InfectPlayer(chosen, 0, true, totalCount);
+        InfectPlayer(chosen, 0, true, humanTotal);
         infectedSoFar++;
     }
 
@@ -329,7 +330,7 @@ void TriggerFirstInfection()
         }
 
         g_bWasAlphaLastRound[chosen] = true;
-        InfectPlayer(chosen, 0, true, totalCount);
+        InfectPlayer(chosen, 0, true, humanTotal);
         infectedSoFar++;
     }
 
