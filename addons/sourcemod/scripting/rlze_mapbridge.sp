@@ -22,7 +22,7 @@ public Plugin myinfo =
     name        = "[Redline ZE] Map Bridge, Stage Timers & Entity Glows",
     author      = RLZE_AUTHOR,
     description = "Map-Profile loader, Survivor E/+use switches, F-key !fl flashlight, stage auto-win, HUD timers & 3D glows.",
-    version     = "1.2.0",
+    version     = "1.3.0",
     url         = "https://github.com/SRonaldooo/redline-ze"
 };
 
@@ -40,6 +40,8 @@ ConVar g_cvAllowPointServerCmd;
 ConVar g_cvFlashlight;
 ConVar g_cvFlashlightRange;
 ConVar g_cvStageAutoWin;
+ConVar g_cvBlockVoiceSubtitles;
+ConVar g_cvHideChatTriggers;
 
 Regex  g_hTimeRegex;
 Regex  g_hStageWinRegex;
@@ -82,6 +84,8 @@ public void OnPluginStart()
     g_cvFlashlight          = CreateConVar("sm_rlze_flashlight", "1", "Enable F-key (+inspect) and !fl personal dynamic flashlight.", _, true, 0.0, true, 1.0);
     g_cvFlashlightRange     = CreateConVar("sm_rlze_flashlight_range", "950.0", "Maximum reach of the personal flashlight beam in Hammer units.", _, true, 250.0, true, 2000.0);
     g_cvStageAutoWin        = CreateConVar("sm_rlze_stage_autowin", "1", "Award fallback BLU win 6.5s after 'STAGE BEATEN' if the round has not ended yet.", _, true, 0.0, true, 1.0);
+    g_cvBlockVoiceSubtitles = CreateConVar("sm_rlze_block_voice_subtitles", "1", "Hide TF2 VoiceSubtitle text while preserving voice audio.", _, true, 0.0, true, 1.0);
+    g_cvHideChatTriggers    = CreateConVar("sm_rlze_hide_chat_triggers", "1", "Hide public !command and /command chat trigger text.", _, true, 0.0, true, 1.0);
 
     AutoExecConfig(true, "redline_ze_mapbridge");
 
@@ -117,6 +121,18 @@ public void OnPluginStart()
     AddCommandListener(Command_VoiceMenuUse, "voicemenu");
     AddCommandListener(Command_InspectListener, "+inspect_server");
 
+    UserMsg voiceSubtitle = GetUserMessageId("VoiceSubtitle");
+    if (voiceSubtitle != INVALID_MESSAGE_ID)
+    {
+        HookUserMessage(voiceSubtitle, Hook_VoiceSubtitle, true);
+    }
+
+    UserMsg sayText2 = GetUserMessageId("SayText2");
+    if (sayText2 != INVALID_MESSAGE_ID)
+    {
+        HookUserMessage(sayText2, Hook_SayText2, true);
+    }
+
     HookEvent("teamplay_round_start", Event_RoundStart, EventHookMode_PostNoCopy);
     HookEvent("teamplay_round_win", Event_RoundEnd, EventHookMode_PostNoCopy);
     HookEvent("teamplay_round_stalemate", Event_RoundEnd, EventHookMode_PostNoCopy);
@@ -127,6 +143,42 @@ public void OnPluginStart()
 
     CreateTimer(1.0, Timer_TickHudCountdowns, _, TIMER_REPEAT);
     CreateTimer(0.2, Timer_SetupMapEntities, _, TIMER_FLAG_NO_MAPCHANGE);
+}
+
+
+public Action Hook_VoiceSubtitle(UserMsg msg_id, BfRead msg, const int[] players, int playersNum, bool reliable, bool init)
+{
+    if (IsRedlineEnabled() && g_cvBlockVoiceSubtitles.BoolValue)
+    {
+        return Plugin_Handled;
+    }
+    return Plugin_Continue;
+}
+
+public Action Hook_SayText2(UserMsg msg_id, BfRead msg, const int[] players, int playersNum, bool reliable, bool init)
+{
+    if (!IsRedlineEnabled() || !g_cvHideChatTriggers.BoolValue)
+    {
+        return Plugin_Continue;
+    }
+
+    int client = BfReadByte(msg);
+    int chat = BfReadByte(msg);
+    char messageName[BUF_SMALL];
+    char param1[BUF_MED];
+    char param2[BUF_TEXT];
+    BfReadString(msg, messageName, sizeof(messageName));
+    BfReadString(msg, param1, sizeof(param1));
+    BfReadString(msg, param2, sizeof(param2));
+
+    if (client >= 0 && client <= MaxClients && chat >= 0
+        && (messageName[0] != '\0' || param1[0] != '\0')
+        && (param2[0] == '!' || param2[0] == '/'))
+    {
+        return Plugin_Handled;
+    }
+
+    return Plugin_Continue;
 }
 
 public void OnPluginEnd()
