@@ -13,13 +13,14 @@ Built natively for **MetaMod:Source 1.12+** and **SourceMod 1.12+ (`spcomp64`)**
 
 ## 📦 Modular Plugin Architecture
 
-Redline ZE is split into five independent plugins communicating through a lightweight optional-native API (`addons/sourcemod/scripting/include/redline_ze.inc`), allowing load-order independence and clean hot-reloading:
+Redline ZE is split into six independent plugins communicating through a lightweight optional-native API (`addons/sourcemod/scripting/include/redline_ze.inc`), allowing load-order independence and clean hot-reloading:
 
 | Plugin | File | Core Responsibilities |
 |---|---|---|
 | **Core Engine** | `rlze_core.smx` | Manages setup respawns and strict Outbreak team assignment, applies uniform player scale, prevents Human HP carryover, uses lethal-threshold melee infection, preserves Demoknight shields and Spy invis watches, and manages the round clock. |
 | **Map Bridge** | `rlze_mapbridge.smx` | Loads per-map profiles, handles **E / +use switches**, glows and boss HUD, provides owner-only flashlights and stage auto-win, and suppresses **VoiceSubtitle** and public `!command` / `/command` chat text without disabling the commands or voice audio. |
 | **Map Items** | `rlze_items.smx` | Pickup / use / drop of ported CS:S map items (carrier prop + pickup relay, middle-click or `!item` to use, `!drop` to drop), glowing orbs and a left-side item HUD. |
+| **Player Votes** | `rlze_votes.smx` | Player-started `!voteslay`, `!votemute` (voice), `!votegag` (chat) and `!votekick` with a pass ratio, a minimum Yes count, cooldowns, admin immunity and a temporary rejoin block after a kick. |
 | **Combat & Physics** | `rlze_combat.smx` | Adds stronger knockback and oncoming-momentum arrest, syringe pin-stalls, faster ladder climbing/strafe, Sniper melee wall-climb, Human Pyro airblast cooldown, fall-damage reduction, Atomizer limits, and infinite ammo. |
 | **Class Kits & Leader** | `rlze_classes.smx` | Adds Jumper/Jetpack bans, faster Spy cloak drain and Cloak-and-Dagger blocking, builder-only Human Engineer teleporters, existing Engineer/Spy kits, Zombie ESP, and an **8-second Tactical Leader beacon cooldown**. |
 
@@ -27,6 +28,8 @@ Redline ZE is split into five independent plugins communicating through a lightw
 
 ## ✨ What's New in `v1.3.3`
 
+* **Class info box (`rlze_classes`):** The first time a player spawns as each class (Survivor or Zombie) on a map, a short menu explains what Redline changes about that class, with live values from the server's cvars. "Hide for the rest of the map" turns it off; `!ci` / `!classinfo` shows it again.
+* **Player votes (`rlze_votes`, new):** `!voteslay`, `!votemute`, `!votegag` and `!votekick` (name or pick from a menu). A vote passes with 60% Yes of the votes cast and Yes from at least 35% of the players on the server. Mutes and gags go through basecomm and last for the map (also across a reconnect); a kick blocks rejoining for 10 minutes. Admins keep the stock admin `sm_votekick` / `sm_voteslay`.
 * **Item controls & HUD (`rlze_items`):** Held items are used with **Mouse3** (`sm_rlze_item_use_key 2`) or `!item`, and dropped with TF2's **Drop Item** key (default `L`) or `!drop`. The left-side HUD shows `READY` or a red `COOLDOWN Ns` using per-item `cooldown` values from the map profile.
 * **Safer item handling (`rlze_items`):** A map button in your crosshair takes priority over picking up a nearby item, and items can no longer be grabbed through walls or floors. Locked item buttons report "not ready yet" instead of being forced. The holder tag a map gives on pickup is removed on drop, death, infection, disconnect and round restart.
 * **Parented map buttons (`rlze_mapbridge`):** Buttons attached to moving parents (e.g. the Winter Bash elevator lever) are detected at their real world position. New `ze_winter_bash_v3_b3_tf2` profile.
@@ -94,6 +97,8 @@ Includes the v1.1.3 flashlight and stage-win features, plus the new data-driven 
 | **Equip The Atomizer** | BLU Scout | Unlocks **1 mid-air jump** (exact double-jump; stock Scout is single-jump only) |
 | **Hold `W` / `S` near a ladder** | All players | Climb CS:S `func_ladder` volumes at up to `310 HU/s`, strafe with `A` / `D`, and press `Space` to jump off |
 | **Zombie Sniper melee swing at a wall** | RED Zombie Sniper | Launch upward when a surface is detected within `75 HU` |
+| **`!ci`** / `!classinfo` | All players | Show what Redline changes about your current class (also shown automatically the first time you play each class on a map) |
+| **`!voteslay`**, **`!votemute`**, **`!votegag`**, **`!votekick`** `[name]` | All players | Start a player vote to slay, voice-mute, chat-gag or kick someone (no name opens a player list) |
 | **`!stuck`** or `sm_stuck` | All players | Free yourself from props / walls (nearest free spot, else last safe position; `8s` cooldown) |
 | **Huntsman / Fortified Compound** | BLU Sniper | Arrows explode on impact, damaging nearby Zombies |
 | **Human Pyro airblast** | BLU Pyro | One airblast every `sm_rlze_airblast_cooldown` seconds |
@@ -111,7 +116,7 @@ Includes the v1.1.3 flashlight and stage-win features, plus the new data-driven 
 1. Ensure your 64-bit TF2 dedicated server (`srcds_win64` / `srcds_linux64`) has **[MetaMod:Source 1.12+](https://www.sourcemm.net/downloads.php?branch=master)** and **[SourceMod 1.12+](https://www.sourcemod.net/downloads.php?branch=master)** installed.
 2. Download **`redline-ze-plugins.zip`** from the latest [**GitHub Release**](https://github.com/SRonaldooo/redline-ze/releases) (or the latest green **Actions** workflow artifact).
 3. Extract the archive directly into your server's `tf/` directory so `.smx` files land in `tf/addons/sourcemod/plugins/` and map profiles land in `tf/addons/sourcemod/configs/redline_ze/maps/`.
-4. Launch or restart your server on any `ze_*` map (e.g., `ze_metro_world_v1_2_tf2`), and verify all five modules are active:
+4. Launch or restart your server on any `ze_*` map (e.g., `ze_metro_world_v1_2_tf2`), and verify all six modules are active:
    ```text
    sm plugins list
    ```
@@ -132,6 +137,7 @@ cd C:\tf2server\tf\addons\sourcemod\scripting
 .\spcomp64.exe rlze_combat.sp    -o ..\plugins\rlze_combat.smx    -E
 .\spcomp64.exe rlze_classes.sp   -o ..\plugins\rlze_classes.smx   -E
 .\spcomp64.exe rlze_items.sp     -o ..\plugins\rlze_items.smx     -E
+.\spcomp64.exe rlze_votes.sp     -o ..\plugins\rlze_votes.smx     -E
 ```
 
 ---
@@ -204,6 +210,18 @@ Each module auto-generates its own `.cfg` file inside `tf/cfg/sourcemod/` on fir
 | `sm_rlze_cloak_drain_rate` | `12.0` | Extra Spy cloak meter drained per second for both teams. |
 | `sm_rlze_personal_teleporters` | `1` | Restrict teleporter use to its living Human Engineer builder. |
 | `sm_rlze_leader_cooldown` | `8.0` | Seconds between Tactical Leader voice/beacon callouts. |
+| `sm_rlze_class_info` | `1` | Show the class info box the first time a player spawns as each class (per team, per map). |
+
+### `redline_ze_votes.cfg`
+| ConVar | Default | Description |
+|---|---:|---|
+| `sm_rlze_votes` | `1` | Allow player-started `!voteslay` / `!votemute` / `!votegag` / `!votekick`. |
+| `sm_rlze_vote_ratio` | `0.60` | Share of the votes cast that must be Yes. |
+| `sm_rlze_vote_min_yes` | `0.35` | Yes votes needed as a share of all human players on the server. |
+| `sm_rlze_vote_min_players` | `4` | Minimum human players before player votes can start. |
+| `sm_rlze_vote_cooldown` | `90` | Seconds between votes started by the same player. |
+| `sm_rlze_vote_duration` | `20` | How long a vote stays open. |
+| `sm_rlze_votekick_ban_minutes` | `10` | Minutes a vote-kicked player cannot rejoin (`0` = no block). |
 
 ### 🗺️ Data-Driven Map Profiles
 
@@ -254,7 +272,8 @@ redline-ze/
 │   ├── rlze_mapbridge.sp                      # Map profiles, switches, boss HUD, flashlight & stage-win fallback
 │   ├── rlze_combat.sp                         # Knockback, Atomizer cap, CS:S ladders & infinite ammo
 │   ├── rlze_classes.sp                        # Engi/Spy ZE kits, Zombie ESP & !vl Tactical Leader
-│   └── rlze_items.sp                          # Ported CS:S map items: pickup (E), use (Mouse3 / !item), drop (L / !drop)
+│   ├── rlze_items.sp                          # Ported CS:S map items: pickup (E), use (Mouse3 / !item), drop (L / !drop)
+│   └── rlze_votes.sp                          # Player votes: !voteslay, !votemute, !votegag, !votekick
 ├── build.sh                                   # Local Linux/WSL compilation helper
 ├── LICENSE                                    # GNU General Public License v3.0
 └── README.md

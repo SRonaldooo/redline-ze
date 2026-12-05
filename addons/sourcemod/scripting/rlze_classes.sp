@@ -37,6 +37,11 @@ ConVar g_cvZombieEsp;
 ConVar g_cvCloakDrainRate;
 ConVar g_cvPersonalTeleporters;
 ConVar g_cvLeaderCooldown;
+ConVar g_cvClassInfo;
+
+// Class info box: which (team, class) pages a player has seen this map, and whether they hid them
+int    g_iInfoShownMask[MAXPLAYERS + 1];
+bool   g_bInfoHidden[MAXPLAYERS + 1];
 
 int    g_iBeamSprite = -1;
 int    g_iHaloSprite = -1;
@@ -75,6 +80,8 @@ public void OnPluginStart()
     g_cvPersonalTeleporters = CreateConVar("sm_rlze_personal_teleporters", "1", "Restrict each Engineer teleporter to its living Human builder.", _, true, 0.0, true, 1.0);
     g_cvLeaderCooldown  = CreateConVar("sm_rlze_leader_cooldown", "8.0", "Seconds between Tactical Leader voice-command beacon callouts.", _, true, 1.0, true, 60.0);
 
+    g_cvClassInfo       = CreateConVar("sm_rlze_class_info", "1", "Show a short info box about Redline's changes the first time a player spawns as each class (per team, per map).", _, true, 0.0, true, 1.0);
+
     AutoExecConfig(true, "redline_ze_classes");
 
     g_hMines  = new ArrayList(sizeof(FreezeMine));
@@ -90,6 +97,8 @@ public void OnPluginStart()
     AddCommandListener(Command_VoiceMenu, "voicemenu");
 
     RegConsoleCmd("sm_vl", Cmd_VoteLeader, "Vote for a Survivor Tactical Leader.");
+    RegConsoleCmd("sm_classinfo", Cmd_ClassInfo, "Show what Redline changes about your current class.");
+    RegConsoleCmd("sm_ci", Cmd_ClassInfo, "Show what Redline changes about your current class.");
     RegAdminCmd("sm_rlze_leader", AdminCmd_SetLeader, ADMFLAG_GENERIC, "sm_rlze_leader <#userid|name> - Force assign the Round Leader.");
 
     CreateTimer(2.0, Timer_EngiMetalRegen, _, TIMER_REPEAT);
@@ -122,11 +131,15 @@ public void OnMapStart()
     {
         g_bMinesGrantedThisRound[i] = false;
         g_iMinesLeft[i] = 0;
+        g_iInfoShownMask[i] = 0;
+        g_bInfoHidden[i] = false;
     }
 }
 
 public void OnClientPutInServer(int client)
 {
+    g_iInfoShownMask[client]  = 0;
+    g_bInfoHidden[client]     = false;
     g_iVoteTarget[client]     = 0;
     g_iMinesLeft[client]      = 0;
     g_bMinesGrantedThisRound[client] = false;
@@ -170,6 +183,7 @@ public void Event_RoundEnd(Event event, const char[] name, bool dontBroadcast)
 public void RLZE_OnPlayerInfected(int victim, int attacker, bool alpha)
 {
     g_iMinesLeft[victim] = 0;
+    QueueClassInfo(victim);
     if (victim == g_iLeaderClient)
     {
         g_iLeaderClient = 0;
@@ -187,6 +201,7 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
 
     // Jumper bans apply all the time on ZE maps, including the waiting-for-players warmup
     RequestFrame(Frame_EnforceWeaponRules, GetClientUserId(client));
+    QueueClassInfo(client);
 
     if (!IsRedlineRound() || RLZE_IsPlayerZombie(client)
         || TF2_GetPlayerClass(client) != TFClass_Spy
@@ -1093,4 +1108,242 @@ void SpawnBeaconRing(const float center[VEC3_LEN], float endRadius, const int co
 
     TE_SetupBeamRingPoint(center, 16.0, endRadius, g_iBeamSprite, g_iHaloSprite, 0, 15, 3.0, 10.0, 0.0, color, 10, 0);
     TE_SendToAll();
+}
+
+// ========================================================================
+// 6. Class Info Box (what Redline changes about your class)
+// ========================================================================
+
+float GetCvarFloat(const char[] name, float fallback)
+{
+    ConVar cv = FindConVar(name);
+    return (cv != null) ? cv.FloatValue : fallback;
+}
+
+int ClassInfoBit(bool zombie, TFClassType cls)
+{
+    return 1 << ((zombie ? 10 : 0) + view_as<int>(cls));
+}
+
+void QueueClassInfo(int client)
+{
+    if (!g_cvClassInfo.BoolValue || g_bInfoHidden[client] || IsFakeClient(client))
+    {
+        return;
+    }
+    // Wait for the team switch / loadout of the spawn or infection to settle first
+    CreateTimer(1.5, Timer_ShowClassInfo, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+}
+
+public Action Timer_ShowClassInfo(Handle timer, int userid)
+{
+    int client = GetClientOfUserId(userid);
+    if (client <= 0 || !IsClientInGame(client) || !IsPlayerAlive(client) || g_bInfoHidden[client]
+        || !IsRedlineEnabled() || IsVoteInProgress())
+    {
+        return Plugin_Stop;
+    }
+
+    TFClassType cls = TF2_GetPlayerClass(client);
+    if (cls == TFClass_Unknown)
+    {
+        return Plugin_Stop;
+    }
+
+    bool zombie = RLZE_IsPlayerZombie(client);
+    int bit = ClassInfoBit(zombie, cls);
+    if ((g_iInfoShownMask[client] & bit) != 0)
+    {
+        return Plugin_Stop;
+    }
+    g_iInfoShownMask[client] |= bit;
+
+    ShowClassInfo(client, zombie, cls, true);
+    return Plugin_Stop;
+}
+
+public Action Cmd_ClassInfo(int client, int args)
+{
+    if (client <= 0 || !IsClientInGame(client))
+    {
+        return Plugin_Handled;
+    }
+
+    TFClassType cls = TF2_GetPlayerClass(client);
+    if (cls == TFClass_Unknown)
+    {
+        PrintToChat(client, "%s \x07EBEBEBPick a class first.", RLZE_CHAT_TAG);
+        return Plugin_Handled;
+    }
+
+    g_bInfoHidden[client] = false;
+    ShowClassInfo(client, RLZE_IsPlayerZombie(client), cls, false);
+    return Plugin_Handled;
+}
+
+void ShowClassInfo(int client, bool zombie, TFClassType cls, bool automatic)
+{
+    static const char classNames[][] = { "", "Scout", "Sniper", "Soldier", "Demoman", "Medic", "Heavy", "Pyro", "Spy", "Engineer" };
+
+    Panel panel = new Panel();
+    char line[BUF_TEXT];
+    Format(line, sizeof(line), "%s %s - Redline changes", zombie ? "Zombie" : "Survivor", classNames[view_as<int>(cls)]);
+    panel.SetTitle(line);
+    panel.DrawText(" ");
+
+    if (zombie)
+    {
+        AddZombieClassLines(panel, cls);
+        panel.DrawText(" ");
+        panel.DrawText("All Zombies: a melee kill infects the Human.");
+        panel.DrawText("Taunt kills infect instantly. Aim at a Human to see their HP.");
+    }
+    else
+    {
+        AddHumanClassLines(panel, cls);
+        panel.DrawText(" ");
+        panel.DrawText("All Survivors: shooting Zombies knocks them back.");
+        panel.DrawText("E near a glowing orb grabs a map item, Mouse3 uses it.");
+    }
+
+    panel.DrawText(" ");
+    panel.DrawItem("Got it");
+    panel.DrawItem("Hide these for the rest of the map");
+    panel.DrawText(" ");
+    panel.DrawText("Type !ci to see this again.");
+
+    panel.Send(client, ClassInfoPanelHandler, automatic ? 20 : 30);
+    delete panel;
+}
+
+public int ClassInfoPanelHandler(Menu menu, MenuAction action, int param1, int param2)
+{
+    if (action == MenuAction_Select && param2 == 2 && param1 > 0 && param1 <= MaxClients)
+    {
+        g_bInfoHidden[param1] = true;
+        PrintToChat(param1, "%s \x07EBEBEBClass info hidden for this map. Type \x07FFD700!ci \x07EBEBEBto see it again.", RLZE_CHAT_TAG);
+    }
+    return 0;
+}
+
+void AddInfoLine(Panel panel, const char[] fmt, any ...)
+{
+    char buf[BUF_TEXT];
+    VFormat(buf, sizeof(buf), fmt, 3);
+    panel.DrawText(buf);
+}
+
+void AddHumanClassLines(Panel panel, TFClassType cls)
+{
+    switch (cls)
+    {
+        case TFClass_Scout:
+        {
+            AddInfoLine(panel, "- You run at %d%% of normal Scout speed.", RoundToNearest(GetCvarFloat("sm_rlze_scout_speed_scale", 0.85) * 100.0));
+            AddInfoLine(panel, "- Only The Atomizer gives a mid-air jump.");
+            AddInfoLine(panel, "- Force-a-Nature self-push in the air is reduced.");
+        }
+        case TFClass_Soldier:
+        {
+            AddInfoLine(panel, "- Rocket jumps are weaker (no skipping stages).");
+            AddInfoLine(panel, "- The Rocket Jumper is swapped for the stock launcher.");
+        }
+        case TFClass_Pyro:
+        {
+            AddInfoLine(panel, "- Airblast has a %.1fs cooldown.", GetCvarFloat("sm_rlze_airblast_cooldown", 3.5));
+            AddInfoLine(panel, "- The Thermal Thruster is swapped for the stock shotgun.");
+        }
+        case TFClass_DemoMan:
+        {
+            AddInfoLine(panel, "- Sticky jumps are weaker (no skipping stages).");
+            AddInfoLine(panel, "- The Sticky Jumper is swapped for the stock launcher.");
+        }
+        case TFClass_Heavy:
+        {
+            AddInfoLine(panel, "- Your minigun's knockback is the best way to hold a door.");
+            AddInfoLine(panel, "- No other changes: stand in front and keep firing.");
+        }
+        case TFClass_Engineer:
+        {
+            AddInfoLine(panel, "- You can only build Mini-Sentries.");
+            AddInfoLine(panel, "- You regain %d metal every 2 seconds.", g_cvEngiMetalRegen.IntValue);
+            if (g_cvPersonalTeleporters.BoolValue)
+            {
+                AddInfoLine(panel, "- Your teleporter only works for you.");
+            }
+        }
+        case TFClass_Medic:
+        {
+            AddInfoLine(panel, "- No class changes. Heal and Uber the team at chokepoints.");
+        }
+        case TFClass_Sniper:
+        {
+            if (GetCvarFloat("sm_rlze_bow_explosion", 1.0) > 0.0)
+            {
+                AddInfoLine(panel, "- Huntsman / Fortified Compound arrows explode");
+                AddInfoLine(panel, "  on impact (%d damage to nearby Zombies).", RoundToNearest(GetCvarFloat("sm_rlze_bow_explosion_damage", 90.0)));
+            }
+            AddInfoLine(panel, "- You cannot wall-climb (only Zombie Snipers can).");
+        }
+        case TFClass_Spy:
+        {
+            AddInfoLine(panel, "- Hold the Sapper, press R or M1 on the ground to plant");
+            AddInfoLine(panel, "  a Freeze Tripmine (%d per round).", g_cvSpyMinesMax.IntValue);
+            AddInfoLine(panel, "- Backstab: %d damage. Spy-cicle: 350 + freeze.", RoundToNearest(GetCvarFloat("sm_rlze_backstab_damage", 600.0)));
+            AddInfoLine(panel, "- With the Dead Ringer ready, a Zombie hit on you deals at most 65.");
+            AddInfoLine(panel, "- Cloak drains faster. Cloak and Dagger is disabled.");
+        }
+    }
+
+    AddInfoLine(panel, "- Fall damage is %d%% of normal.", RoundToNearest(GetCvarFloat("sm_rlze_falldamage_scale", 0.25) * 100.0));
+}
+
+void AddZombieClassLines(Panel panel, TFClassType cls)
+{
+    switch (cls)
+    {
+        case TFClass_Scout:
+        {
+            AddInfoLine(panel, "- Fastest Zombie, but knocked back 10%% more.");
+            AddInfoLine(panel, "- Melee hits deal up to 50.");
+        }
+        case TFClass_Soldier:
+        {
+            AddInfoLine(panel, "- Takes 15%% less knockback. Melee hits deal up to 80.");
+        }
+        case TFClass_Pyro:
+        {
+            AddInfoLine(panel, "- Takes 15%% less knockback. Melee hits deal up to 75.");
+        }
+        case TFClass_DemoMan:
+        {
+            AddInfoLine(panel, "- Takes 15%% less knockback. Melee hits deal up to 80.");
+            AddInfoLine(panel, "- You keep your shield: a charge hit deals up to 95.");
+        }
+        case TFClass_Heavy:
+        {
+            AddInfoLine(panel, "- The tank: takes %d%% less knockback.", RoundToNearest((1.0 - GetCvarFloat("sm_rlze_kb_heavy_mult", 0.5)) * 100.0));
+            AddInfoLine(panel, "- You keep your Sandvich / food. Melee hits deal up to 85.");
+            AddInfoLine(panel, "- The GRU and other health-drain melees become Fists.");
+        }
+        case TFClass_Engineer:
+        {
+            AddInfoLine(panel, "- Melee hits deal up to 65.");
+        }
+        case TFClass_Medic:
+        {
+            AddInfoLine(panel, "- Knocked back 10%% more. Melee hits deal up to 70.");
+        }
+        case TFClass_Sniper:
+        {
+            AddInfoLine(panel, "- Swing your melee at a wall to climb it.");
+            AddInfoLine(panel, "- Knocked back 10%% more. Melee hits deal up to 70.");
+        }
+        case TFClass_Spy:
+        {
+            AddInfoLine(panel, "- You keep the Invis Watch / Dead Ringer (cloak drains faster).");
+            AddInfoLine(panel, "- Knocked back 10%% more. Melee hits deal up to 65.");
+        }
+    }
+    AddInfoLine(panel, "- Zombies take no fall damage.");
 }

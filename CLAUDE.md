@@ -3,14 +3,14 @@
 Zombie Escape for **64-bit TF2** on **SourceMod 1.12**. Current release: **v1.3.3**.
 
 ## Layout
-- `addons/sourcemod/scripting/rlze_{core,combat,classes,mapbridge,items}.sp` — the 5 plugins
+- `addons/sourcemod/scripting/rlze_{core,combat,classes,mapbridge,items,votes}.sp` — the 6 plugins
 - `addons/sourcemod/scripting/include/redline_ze.inc` — shared include (`RLZE_VERSION`)
 - `addons/sourcemod/configs/redline_ze/maps/*.cfg` — per-map profiles
 - `tools/` — CS:S→TF2 map porter (Python / shell)
 - `build.sh` — local/CI build; `.github/workflows/build.yml` — CI
 
 ## Versioning
-All 5 `.sp` files (`myinfo.version`) and `RLZE_VERSION` in `redline_ze.inc` must carry the
+All 6 `.sp` files (`myinfo.version`, literal or `RLZE_VERSION`) and `RLZE_VERSION` in `redline_ze.inc` must carry the
 same version string; README badge and "What's New" must match. Bump them together.
 
 ## Build
@@ -38,8 +38,8 @@ Zero warnings is the bar.
 - Confirm before anything destructive on the VPS beyond the stale `redline_ze_*.cfg` wipe.
 
 ## Deploy checklist
-1. Audit versions locally (grep `version` in the 5 plugins + inc).
+1. Audit versions locally (grep `version` in the 6 plugins + inc).
 2. `rm cfg/sourcemod/redline_ze_*.cfg` on the VPS.
 3. Upload `scripting/` and `configs/redline_ze/`.
-4. Compile all 5 on the VPS with `spcomp64 -E` into `../plugins/`.
+4. Compile all 6 on the VPS with `spcomp64 -E` into `../plugins/`.
 5. Check `addons/sourcemod/logs/` for errors.
